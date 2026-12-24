@@ -217,8 +217,7 @@ enum Session {
     /// This copy of Silvex carries a newer build of the engine that is installed.
     var engineUpdate: String? {
         guard !isPreview, managed, packed, let new = PackedEngine.usable()?.version,
-              let text = try? String(contentsOf:Installer.root.appendingPathComponent(".silvex-prebuilt"),encoding:.utf8) else { return nil }
-        let old = text.trimmingCharacters(in:.whitespacesAndNewlines)
+              let old = PackedEngine.installedVersion(at:Installer.root) else { return nil }
         return new == old ? nil : new
     }
     /// WinMac 1.3 has its own key editor, pad options and shared keyboard and pad.

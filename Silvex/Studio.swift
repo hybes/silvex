@@ -123,7 +123,7 @@ struct GraphicsPanel: View {
         }
         if store.modernEngine && Graphics.modern {
             Row(title:"How frames are made",detail:!FrameMethod.own ? "This Mac uses MetalFX. The other methods need an M5 or newer" : config.frames > 2 ? "3x and 4x always follow the game's own movement" : config.making.detail,
-                reset:undo(config.method != nil) { $0.method = nil }) {
+                reset:undo(!store.library.automatic && config.method != nil) { $0.method = nil }) {
                 GlassPicker(Binding(get:{FrameMethod.own ? config.making : .metalfx},set:{store.library.graphics.method = $0 == .flow ? nil : $0}),
                             FrameMethod.allCases.map { ($0,$0.name) })
                     .disabled(!FrameMethod.own || config.frames != 2)

@@ -264,6 +264,12 @@ struct Job {
         // Older engines have their own pacing rules. Zero keeps their Auto mode.
         let modern = fm.fileExists(atPath:root.appendingPathComponent(".silvex-next").path)
         env["SILVEX_PRESENT_HZ"] = String(modern ? (graphics.resolvedRate() ?? 0) : graphics.pacing)
+        // Keep the clamped arguments, but order their use with a Metal 4 barrier instead
+        // of restarting the encoder for every batch. Only the tested Air and bridge opt in.
+        if modern, library.automatic, graphics.method == .fast, graphics == Graphics.auto(), FrameMethod.own,
+           PackedEngine.installedVersion(at:root) == "1.3-6" {
+            env["WINMAC_MTL4_CLAMP_BARRIER"] = "1"
+        }
         if library.hidesScene != true { env["SILVEX_PICTURE"] = Library.scene.path }
         env["WINMAC_METAL_CACHE"] = library.cacheRoot?.path
         return Job(script:script,arguments:[choice,game.path],environment:env)

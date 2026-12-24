@@ -154,6 +154,10 @@ struct PackedEngine: Equatable {
         self.version = String(version)
         macOS = OperatingSystemVersion(majorVersion:numbers[0],minorVersion:numbers[1],patchVersion:0)
     }
+    static func installedVersion(at root: URL) -> String? {
+        let marker = root.appendingPathComponent(".silvex-prebuilt")
+        return (try? String(contentsOf:marker,encoding:.utf8))?.trimmingCharacters(in:.whitespacesAndNewlines)
+    }
     /// Nil when this copy of Silvex has no engine, this macOS is too old for it, or an engine was built on this Mac.
     static func usable(bundle: URL = Job.resources, root: URL = Installer.root) -> PackedEngine? {
         let fm = FileManager.default

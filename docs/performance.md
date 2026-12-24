@@ -92,6 +92,12 @@ To repeat the test, mount the original Silvex 1.2.3 disk image and run this comm
 python3 Silvex/Tests/measure-flow.py "/Volumes/Silvex/Silvex.app/Contents/Resources/Engine.tar.xz"
 ```
 
+### Indirect compute work on the 24 GB M5 Air
+
+With WinMac 1.3-6, Automatic keeps the Metal 4 compute encoder open and uses a barrier to order batches of clamped arguments. Choosing a manual preset returns to the engine default. To compare just this change, choose **Smooth 1080** and set **How frames are made** to **Fast**.
+
+In four runs of WinMac's `tools/macos/tests/clamp-barrier.sh`, both paths returned the expected results for all 79,684 dispatches per run. The best time over 20 trials of 1,000 small dispatches was 2.27–2.31 ms with the barrier and 15.46–16.68 ms with the default. The test isolates GPU scheduling and does not predict game FPS.
+
 ## Measure
 
 1. Restart the game, wait until **Shaders** shows a clear queue, then play the same route for three minutes before you measure. A cool Mac flatters every setting.

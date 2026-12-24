@@ -62,6 +62,21 @@ extension Checks {
             let sent = try Job.make(store.library,check:false,bundle:kit).environment
             precondition(sent == (engine == newer ? before.merging(fast) { $1 } : before),engine.lastPathComponent)
         }
+        // The barrier was measured with one packaged engine. A manual Fast selection
+        // still uses the engine's original dispatch path, as do unknown versions.
+        let barrier = "WINMAC_MTL4_CLAMP_BARRIER"
+        for version in ["1.3-6","1.3-1","1.3-60",""] {
+            _ = try write("WinMac-1.3/.silvex-prebuilt",Data((version+"\n").utf8))
+            let automatic = try Job.make(store.library,check:false,bundle:kit)
+            let enabled = version == "1.3-6" && Graphics.auto() == air && FrameMethod.own
+            precondition(automatic.environment[barrier] == (enabled ? "1" : nil))
+            precondition(automatic.process().environment?[barrier] == (enabled ? "1" : nil))
+            precondition(automatic.environment["WINMAC_METAL_DIRECT_INDIRECT_COMPUTE"] == nil)
+            var manual = store.library
+            manual.graphics = air
+            let explicit = try Job.make(manual,check:false,bundle:kit)
+            precondition(explicit.environment[barrier] == nil && explicit.environment["SILVEX_FG_METHOD"] == "fast")
+        }
         // The next game has it from the start.
         try store.library.add(other)
         precondition(store.library.games.count == 2 && store.library.automatic && store.library.graphics == air)

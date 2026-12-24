@@ -44,7 +44,7 @@ struct Graphics: Codable, Equatable {
     var viewDistance: Int?
     var traffic: Int?
     var crowds: Int?
-    // Nil is Smart where the GPU has it. Automatic names another one for a Mac it was measured on.
+    // Nil keeps Smart. Automatic can select Fast on the measured M5 Air configuration.
     var method: FrameMethod?
     // Fixes for the picture. They cost frames, so they are off unless turned on.
     var steadyEdges: Bool?
@@ -115,8 +115,7 @@ struct Graphics: Codable, Equatable {
     static func auto(chip: String = Hardware.chip, memory: Int = Hardware.memory, modern: Bool = modern, fanless: Bool = Hardware.fanless) -> Self {
         let id = Preset.recommend(chip:chip, memory:memory, modern:modern)
         var choice = Graphics(preset:id)
-        // The moving-box test of WinMac 1.3-6 at this size, on a 24 GB MacBook Air M5: a median of 0.83 ms with Fast
-        // and 1.21 ms with Smart, both drawn correctly. Other Macs keep Smart until they are measured.
+        // Tests/measure-flow.py measured less GPU time at Smooth 1080 on this configuration.
         if id == 7 && chip == "Apple M5" && memory == 24 && fanless { choice.method = .fast }
         return choice
     }
