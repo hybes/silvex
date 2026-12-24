@@ -2,6 +2,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import System
 import UniformTypeIdentifiers
 
 enum Page: String, CaseIterable {
@@ -19,45 +20,61 @@ enum Page: String, CaseIterable {
 
 // Drain both output streams, retaining only the last diagnostic and real sample lines.
 enum Session {
-    static func run(_ job: Job, output: (String) -> Void = { _ in }, queue: @escaping (ShaderTick) -> Void = { _ in }, sample: @escaping (Sample) -> Void) throws {
+    /// An unfinished line longer than this is dropped. A sample with all of its 512 frame times is shorter.
+    private static let longest = 8192
+    private static let crash: StaticString = "unhandled exception"
+    /// The engine's own log lines start with a time, sometimes after a colour code. They explain nothing to a player.
+    private static func isLog(_ line: some Collection<UInt8>) -> Bool {
+        let digits = UInt8(ascii:"0")...UInt8(ascii:"9"), time = "0000-00-00T".utf8
+        var rest = line[...]
+        while rest.starts(with:"\u{1B}[".utf8) {
+            rest = rest.dropFirst(2).drop { digits.contains($0) || $0 == UInt8(ascii:";") }
+            guard rest.popFirst() == UInt8(ascii:"m") else { return false }
+        }
+        return rest.count >= time.count && zip(rest,time).allSatisfy { $1 == digits.lowerBound ? digits.contains($0) : $0 == $1 }
+    }
+    static func run(_ job: Job, output: ((String) -> Void)? = nil, queue: @escaping (ShaderTick) -> Void = { _ in }, sample: @escaping (Sample) -> Void) throws {
         let task = job.process()
         let pipe = Pipe()
         task.standardOutput = pipe
         task.standardError = pipe
         try task.run()
         pipe.fileHandleForWriting.closeFile()
-        var line = Data()
+        let reader = pipe.fileHandleForReading, input = FileDescriptor(rawValue:reader.fileDescriptor)
+        defer { try? reader.close() }
         var last = "", crashed = false
-        // The engine's own log lines start with a time, sometimes after a colour code. They explain nothing to a player.
-        func log(_ text: String) -> Bool {
-            text.range(of:"^(\u{1B}\\[[0-9;]*m)*[0-9]{4}-[0-9]{2}-[0-9]{2}T",options:.regularExpression) != nil
-        }
-        func consume(_ chunk: Data) {
-            let text = String(decoding:chunk,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines)
-            output(text)
+        func consume(_ line: UnsafeRawBufferPointer) {
+            if memmem(line.baseAddress!,line.count,crash.utf8Start,crash.utf8CodeUnitCount) != nil { crashed = true }
+            // Nearly all a busy engine prints is its own log. With nobody listening, it never has to become a String.
+            if output == nil && isLog(line) { return }
+            let text = String(decoding:line,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines)
+            output?(text)
             let tick = ShaderTick.read(text)
             if let tick { queue(tick) }
-            if text.contains("unhandled exception") { crashed = true }
             if let value = Sample.read(text) { sample(value) }
-            else if tick == nil && !text.isEmpty && !log(text) {
-                last = String(text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(220).map(Character.init))
-            }
+            else if tick == nil && !text.isEmpty && !isLog(text.utf8) { last = text }
         }
+        // One buffer for the whole session. availableData takes 16 KB for every read, however short, and keeps it until the game ends.
+        let most = 16384, buffer = UnsafeMutableRawBufferPointer.allocate(byteCount:longest+most,alignment:1)
+        defer { buffer.deallocate() }
+        var held = 0
         while true {
-            let data = pipe.fileHandleForReading.availableData
-            if data.isEmpty { break }
-            line.append(data)
-            while let n = line.firstIndex(of:10) {
-                consume(line[..<n])
-                line = line[line.index(after:n)...]
+            let count = try input.read(into:UnsafeMutableRawBufferPointer(rebasing:buffer[held..<held+most]))
+            if count == 0 { break }
+            var rest = buffer[..<(held+count)]
+            while let n = rest.firstIndex(of:10) {
+                consume(UnsafeRawBufferPointer(rebasing:rest[..<n]))
+                rest = rest[(n+1)...]
             }
-            if line.count > 8192 { line.removeAll() }
+            held = rest.count > longest ? 0 : rest.count
+            buffer.copyMemory(from:UnsafeRawBufferPointer(rebasing:rest.prefix(held)))
         }
-        if !line.isEmpty { consume(line) }
+        if held > 0 { consume(UnsafeRawBufferPointer(rebasing:buffer[..<held])) }
         task.waitUntilExit()
         if task.terminationStatus != 0 {
             if crashed { throw Problem("The game stopped unexpectedly. If this keeps happening, choose Automatic in Graphics, then change one setting at a time.") }
-            throw Problem(last.isEmpty ? "WinMac exited with code \(task.terminationStatus). Check your installation." : last)
+            let reason = String(last.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(220).map(Character.init))
+            throw Problem(reason.isEmpty ? "WinMac exited with code \(task.terminationStatus). Check your installation." : reason)
         }
     }
 }
