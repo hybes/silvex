@@ -121,13 +121,18 @@ struct RunReport: Codable, Identifiable {
     var generated:Bool { displayed > fps + 0.0001 }
     var reached:Bool { fps >= Benchmark.target }
     var cleanTarget:Bool { reached && !profile.fg && !generated }
-    var observation:String {
+    // A run affected by pressure or a cold cache isn't a basis for raising the frame cap.
+    var retestReason:String? {
         if hot { return "High thermal pressure. Let the Mac cool before comparing runs." }
         if memory { return "Memory pressure detected. Close unused apps before retesting." }
-        if profile.pacing == 30 { return "Try experimental 40 FPS pacing to test the 35 FPS target." }
-        if generated || profile.fg { return "Repeat with frame generation off to verify the rendered target." }
         if shaderTime > 0 { return "Shader activity affected \(Int(ceil(shaderTime))) s. Repeat the same route." }
         if gap > 180 { return "Long frame gaps detected. Repeat the route after the cache warms." }
+        return nil
+    }
+    var observation:String {
+        if let retestReason { return retestReason }
+        if profile.pacing == 30 { return "Try experimental 40 FPS pacing to test the 35 FPS target." }
+        if generated || profile.fg { return "Repeat with frame generation off to verify the rendered target." }
         if reached { return "35+ rendered FPS on this run. Repeat the test in a busier scene." }
         if profile.pacing == 0 { return "Below target. The default engine can limit rendering to 30 FPS." }
         if let gpu, gpu >= 90 { return "High system GPU load. Try a lower render scale and retest." }
@@ -135,10 +140,11 @@ struct RunReport: Codable, Identifiable {
     }
     // A bounded next-launch experiment. Never silently overwrite manual choices.
     func next(linked:Bool) -> Graphics? {
+        guard retestReason == nil else { return nil }
         var config = profile
         if profile.pacing == 30 { config.presentHz = 40 }
         else if profile.fg { config.generation = false; if !linked { config.presentHz = 40 } }
-        else if generated || reached || hot || memory || shaderTime > 0 { return nil }
+        else if generated || reached { return nil }
         else if !linked && profile.pacing == 0 { config.presentHz = 40 }
         else if config.extraDetail == true { config.extraDetail = nil }
         else if !linked && (gpu ?? 100) < 80 && config.lightWorld != true { config.lightWorld = true }

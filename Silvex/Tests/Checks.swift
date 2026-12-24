@@ -527,6 +527,26 @@ import Foundation
         let result = RunReport(test,profile:smooth)!
         precondition(result.generated && !result.reached && result.gpu == 92 && result.low == nil)
         precondition(result.memory && result.hot && result.next(linked:false) == nil)
+        // Both frame generation and an explicit 30 FPS cap normally suggest a 40 FPS test.
+        // Keep the advice and the action consistent when the run needs repeating first.
+        for issue in ["thermal","memory","shaders","gap","none"] {
+            var trial = Benchmark(length:.sustained)
+            for t in 0...900 {
+                let affected = t == 20
+                let compiling = affected && issue == "shaders"
+                trial.record(Sample(real:20,total:40,duration:1,time:Double(t),gap:affected && issue == "gap" ? 181 : 50),
+                             settled:!compiling,constrained:affected && issue == "memory",
+                             thermal:affected && issue == "thermal",measuringShaders:compiling)
+            }
+            for profile in [Graphics(preset:7),Graphics(preset:7,presentHz:30)] {
+                let report = RunReport(trial,profile:profile)!
+                if issue == "none" {
+                    precondition(report.retestReason == nil && report.next(linked:false)?.pacing == 40)
+                } else {
+                    precondition(report.retestReason == report.observation && report.next(linked:false) == nil)
+                }
+            }
+        }
         var quick = Benchmark()
         for n in 0...60 {
             quick.record(Sample(real:28,total:28,duration:1,time:Double(n)),settled:true,constrained:false,gpu:96)

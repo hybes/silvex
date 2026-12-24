@@ -48,14 +48,18 @@ struct PerformanceView: View {
             Row(title:"Length") {
                 GlassPicker($store.testLength,TestLength.allCases.map { ($0,$0.title) }).disabled(store.measuring)
             }.padding(.top,12)
-            Heading("Suggestions","lightbulb.fill")
-            Row(title:"Native 40",detail:"Frame generation off and lighter traffic, for the lowest input delay") {
-                if store.game?.beforeOptimization != nil { Button(tr("Undo")) { store.undoPerformance() }.glassButton().disabled(store.locked) }
-                Button(tr(current == store.speedProfile ? "In Use" : "Use")) { store.applyPerformance(store.speedProfile) }.glassButton()
-                    .disabled(store.locked || !store.canTune || current == store.speedProfile)
-            }
-            if let next = store.suggestion {
-                Row(title:"Try next: \(next.base.name)",detail:next.shortLabel) { Button(tr("Use")) { store.applyPerformance(next) }.glassButton().disabled(store.locked) }
+            if latest?.retestReason == nil {
+                Heading("Suggestions","lightbulb.fill")
+                Row(title:"Native 40",detail:"Frame generation off and lighter traffic, for the lowest input delay") {
+                    if store.game?.beforeOptimization != nil { undo }
+                    Button(tr(current == store.speedProfile ? "In Use" : "Use")) { store.applyPerformance(store.speedProfile) }.glassButton()
+                        .disabled(store.locked || !store.canTune || current == store.speedProfile)
+                }
+                if let next = store.suggestion {
+                    Row(title:"Try next: \(next.base.name)",detail:next.shortLabel) { Button(tr("Use")) { store.applyPerformance(next) }.glassButton().disabled(store.locked) }
+                }
+            } else if store.game?.beforeOptimization != nil {
+                Row(title:"Graphics") { undo }
             }
             Heading("Recent tests","chart.bar.fill")
             if store.runs.isEmpty { Note("Nothing yet. Compare three runs on the same route.") }
@@ -66,5 +70,8 @@ struct PerformanceView: View {
                 }
             }
         }
+    }
+    private var undo:some View {
+        Button(tr("Undo")) { store.undoPerformance() }.glassButton().disabled(store.locked)
     }
 }
