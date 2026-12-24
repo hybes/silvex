@@ -51,9 +51,12 @@ struct GameFile: Equatable {
         let parent = dir.deletingLastPathComponent().standardizedFileURL
         let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
         let shared = [home.path,"/","/Users","/Volumes","/Applications"] + ["Downloads","Desktop","Documents","Movies","Music","Pictures","Library"].map { home.appendingPathComponent($0).path }
-        if above, !shared.contains(parent.path), !shared.contains(dir.path) { places += [parent] + folders(in:parent) }
-        var seen = Set<String>()
-        return places.prefix(400).filter { seen.insert($0.path).inserted }.flatMap(programs).compactMap { try? inspect($0) }
+        if above, !shared.contains(parent.path), !shared.contains(dir.path) {
+            // The parent can list the chosen directory under a different prefix (/private/var vs /var).
+            let chosen = dir.lastPathComponent
+            places += [parent] + folders(in:parent).filter { $0.lastPathComponent != chosen }
+        }
+        return places.prefix(400).flatMap(programs).compactMap { try? inspect($0) }
     }
 
     static func inspect(_ file: URL) throws -> GameFile {

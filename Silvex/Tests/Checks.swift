@@ -65,6 +65,19 @@ import Foundation
         reject { _ = try GameFile.inspect(alternateFile) }
         let beside = try GameFile.choose(alternateFile)
         precondition(beside.url == exe)
+        // On macOS the selected folder can start with /var while its parent lists it under /private/var.
+        do {
+            let temp = fm.temporaryDirectory.appendingPathComponent("Silvex-selection-\(UUID().uuidString)")
+            defer { try? fm.removeItem(at:temp) }
+            let folder = temp.appendingPathComponent("Game")
+            try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+            try header.write(to:folder.appendingPathComponent("main.exe"))
+            try dll.write(to:folder.appendingPathComponent("setup.exe"))
+            let found = try GameFile.choose(folder)
+            precondition(found.url.lastPathComponent == "main.exe")
+            try header.write(to:folder.appendingPathComponent("other.exe"))
+            reject { _ = try GameFile.choose(folder) }
+        }
         try fm.removeItem(at:alternateFile)
         // The launcher and the game in folders of their own.
         let pack = base.appendingPathComponent("Pack/One")
