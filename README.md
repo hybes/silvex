@@ -2,6 +2,8 @@
 
 <h1 align="center">Silvex</h1>
 
+**M5 MacBook Air fork.** The download below is the original release. [Build this branch](#build-silvex) for the tuned launcher. On a 24 GB M5 Air running WinMac 1.3, Automatic uses Smooth 1080 and Fast 2× frame generation. Manual choices take priority.
+
 <p align="center">A native game launcher for Apple Silicon Macs, by <a href="https://github.com/zidhuship">Sidharth S</a></p>
 
 <p align="center">
@@ -59,7 +61,7 @@ Prefer to do it by hand? Follow the [manual setup](docs/manual-setup.md).
 | **macOS** | 26.4 or newer for the included engine. 15 or newer if Silvex builds it. Frame generation needs 26 |
 | **Free space** | 2 GB, or 15 GB if Silvex builds the engine. The game and its shaders are extra |
 
-Silvex has been tested on one Mac: a MacBook Air M5 with 16 GB. The other rows are advice, not results.
+The gameplay figures below come from a 16 GB M5 MacBook Air. This fork also has [frame generation measurements](docs/performance.md#comparing-smart-and-fast-on-the-m5-air) from a 24 GB M5 Air.
 
 **Your game** must be a compatible Xbox Series build that you are entitled to use, with its `.exe` and data files together. A console purchase alone does not give you one, and archives, installers and PS5 copies do not work. **Setup → Check Setup** checks the engine, the patches and the program file. It cannot promise that a particular build will run.
 
@@ -84,7 +86,7 @@ Silvex has been tested on one Mac: a MacBook Air M5 with 16 GB. The other rows a
 Also on that page:
 
 - **Picture fixes** are off, because they cost frames: steadier thin edges, smoother light, and reflections on car glass without blocks. Turn them on if your Mac has speed to spare.
-- **How frames are made** chooses the method for generated frames. **Smart** is the default. The other three are there if you see trails or tearing. Before M5, all four are Apple's MetalFX.
+- **How frames are made** chooses the method for generated frames. **Fast** reduces the GPU work on the 24 GB M5 Air in Automatic. Try **Smart** for more detail in smoke or fine wires. Manual presets still use Smart. Before M5, all four use Apple's MetalFX.
 - **Screen effects** turns off blur, dark corners and heat haze. **Richer trees and grass** and **Richer light and surfaces** go above the Xbox Series S picture, and cost frames.
 
 ![The Graphics page with the preset picker and picture settings](docs/graphics-page.png)
@@ -188,22 +190,16 @@ plain words. Leave starting the game to me.
 You need an Apple Silicon Mac with Apple's Command Line Tools (`xcode-select --install`).
 
 ```bash
-git clone https://github.com/zidhuship/silvex.git
+git clone --branch performance/m5-air https://github.com/hybes/silvex.git
 ```
+
+For the M5 Air profile, mount the original [Silvex 1.2.3 disk image](https://github.com/zidhuship/silvex/releases/tag/v1.2.3). Build with its WinMac 1.3 engine. You still need Apple's Game Porting Toolkit for setup.
 
 ```bash
-./silvex/Silvex/build.sh --dmg
+ENGINE_DIR="/Volumes/Silvex/Silvex.app/Contents/Resources" ./silvex/Silvex/build.sh --dmg
 ```
 
-The output shows where `Silvex.app` and the DMG are. This builds the launcher only, and Silvex then builds WinMac on your Mac. To include a ready-built engine, pack a finished WinMac folder first. Apple's files are left out:
-
-```bash
-python3 ./silvex/Silvex/Engine/pack.py "$HOME/Library/Application Support/Silvex/Engines/WinMac-1.3" ./engine
-```
-
-```bash
-ENGINE_DIR="$PWD/engine" ./silvex/Silvex/build.sh --dmg
-```
+The build prints the path to the app and its disk image. Omit `ENGINE_DIR` for a launcher that builds the older WinMac engine locally. That engine uses its own frame generation.
 
 ## Verify or remove the patches
 

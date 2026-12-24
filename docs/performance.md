@@ -1,6 +1,6 @@
 # Performance on Apple Silicon
 
-What limits the frame rate, what each setting changes, and how to measure it. Figures marked *measured* come from a fanless MacBook Air M5 with 16 GB, sound on. Everything else is a starting point to test.
+Figures marked *measured* come from a fanless MacBook Air M5 with 16 GB and sound on. The [24 GB Air test](#comparing-smart-and-fast-on-the-m5-air) measures frame generation separately.
 
 This page describes the engine that comes with Silvex 1.1 and later. If Silvex built the engine on your Mac, you have the previous one: it has 60 Hz frame generation in place of 2x, 3x and 4x.
 
@@ -81,6 +81,16 @@ Native 40 is 6, Quality 1080 is 8, Detail 1080 is 9 and Low Memory is 10. Those 
 | `SILVEX_AUDIO_CUSHION_MS` | 0, 10 to 100 | Sound buffer. 60 by default |
 
 WinMac keeps the choices of its F10 menu in `settings.ini`, next to your saves. A choice made there wins over Silvex. Set it to Default to give it back.
+
+## Comparing Smart and Fast on the M5 Air
+
+On a 24 GB M5 MacBook Air, Fast cut median GPU time for the frame generation step by 25–31% in two synthetic tests. Each test used 400 samples per method with 864 × 480 motion data and 1920 × 1080 output. Both methods passed the moving object, HUD and scene cut checks. These timings cover only that step. Gameplay also depends on the CPU, shaders and sustained temperature.
+
+To repeat the test, mount the original Silvex 1.2.3 disk image and run this command from the repository. The test checks the WinMac 1.3-6 archive, compiles its Metal test in a temporary directory and leaves your settings alone.
+
+```bash
+python3 Silvex/Tests/measure-flow.py "/Volumes/Silvex/Silvex.app/Contents/Resources/Engine.tar.xz"
+```
 
 ## Measure
 
