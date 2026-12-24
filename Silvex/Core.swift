@@ -347,7 +347,8 @@ enum SaveCopy {
                 }
                 size += props.fileSize ?? 0
                 guard size < 1_073_741_824, list.count < 10000 else { throw Problem("Select a save folder under 1 GB with fewer than 10,000 files.") }
-                list.append(file)
+                // The listing can use /private/var even when root uses /var. Compare both in the same form.
+                list.append(file.standardizedFileURL)
             }
         }
         try findFiles(root)

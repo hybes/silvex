@@ -244,6 +244,17 @@ import Foundation
         try Data("fixture".utf8).write(to:save)
         let folder = try SaveCopy.backup(from:saves,into:base)
         precondition(fm.contentsEqual(atPath:save.path,andPath:folder.appendingPathComponent("slot 01/example.sav").path))
+        do {
+            let temp = fm.temporaryDirectory.appendingPathComponent("Silvex-backup-\(UUID().uuidString)")
+            defer { try? fm.removeItem(at:temp) }
+            try fm.createDirectory(at:temp,withIntermediateDirectories:true)
+            let source = temp.appendingPathComponent("Saves")
+            try fm.copyItem(at:saves,to:source)
+            let backup = try SaveCopy.backup(from:source,into:temp)
+            precondition(fm.contentsEqual(atPath:save.path,andPath:backup.appendingPathComponent("slot 01/example.sav").path))
+            try fm.createSymbolicLink(at:source.appendingPathComponent("alias"),withDestinationURL:save)
+            reject { _ = try SaveCopy.backup(from:source,into:temp) }
+        }
         reject { _ = try SaveCopy.backup(from:saves,into:saves) }
         try fm.createSymbolicLink(at:saves.appendingPathComponent("link"),withDestinationURL:exe)
         reject { _ = try SaveCopy.backup(from:saves,into:base) }
