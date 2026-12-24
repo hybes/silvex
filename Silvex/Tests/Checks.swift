@@ -11,6 +11,7 @@ import Foundation
         try installTests(base)
         try progressTests(base)
         try performanceTests(base)
+        try checkAirProfile()
         let files = base.appendingPathComponent("Two Words")
         let backend = base.appendingPathComponent("engine")
         var managedLibrary = Library()

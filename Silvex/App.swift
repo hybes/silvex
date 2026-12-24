@@ -100,6 +100,7 @@ import Combine
             encoder.outputFormatting = [.sortedKeys]
             var expected = before
             expected.format = 2
+            expected.refreshAutomatic()
             guard try encoder.encode(expected) == encoder.encode(reopened),
                   before.cacheRoot == reopened.cacheRoot else { throw Problem("Library round-trip mismatch.") }
             print("Verified \(before.games.count) library entries, paths, options and cache location in an isolated copy.")

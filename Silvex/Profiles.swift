@@ -44,7 +44,7 @@ struct Graphics: Codable, Equatable {
     var viewDistance: Int?
     var traffic: Int?
     var crowds: Int?
-    // Nil is Silvex's choice: Smart where the GPU has it.
+    // Nil is Smart where the GPU has it. Automatic names another one for a Mac it was measured on.
     var method: FrameMethod?
     // Fixes for the picture. They cost frames, so they are off unless turned on.
     var steadyEdges: Bool?
@@ -112,9 +112,13 @@ struct Graphics: Codable, Equatable {
     /// The rate the launcher settles on when the frame rate is on Auto. Nil is the game's own 30.
     func resolvedRate(fanless: Bool = Hardware.fanless) -> Int? { pacing != 0 ? pacing : base.id == 10 ? 30 : fg && fanless ? 20 : nil }
     var custom: Bool { output != (base.full ? .full : .hd) || scale != nil || sharpness != nil || generation != nil || multiplier != nil || extraDetail == true || lightWorld == true || pacing != 0 || sharpScreen == false || water != nil || viewDistance != nil || traffic != nil || crowds != nil || touched }
-    static func auto(chip: String = Hardware.chip, memory: Int = Hardware.memory, modern: Bool = modern) -> Self {
+    static func auto(chip: String = Hardware.chip, memory: Int = Hardware.memory, modern: Bool = modern, fanless: Bool = Hardware.fanless) -> Self {
         let id = Preset.recommend(chip:chip, memory:memory, modern:modern)
-        return Graphics(preset:id)
+        var choice = Graphics(preset:id)
+        // The moving-box test of WinMac 1.3-6 at this size, on a 24 GB MacBook Air M5: a median of 0.83 ms with Fast
+        // and 1.21 ms with Smart, both drawn correctly. Other Macs keep Smart until they are measured.
+        if id == 7 && chip == "Apple M5" && memory == 24 && fanless { choice.method = .fast }
+        return choice
     }
     var environment: [String:String] {
         var env = ["SILVEX_OUTPUT":output.dimensions, "SILVEX_SCALE":String(percent),
@@ -245,29 +249,39 @@ extension Library {
             if current == nil { defaultAutomatic = true } else { edit { $0.automatic = true } }
         }
     }
-    mutating func refreshAutomatic() {
+    /// Looks at this Mac and the engine again. Needed after either changes. What the player set by hand stays.
+    mutating func refreshAutomatic(_ choice: Graphics = .auto()) {
         if defaultAutomatic == true {
-            let choice = Graphics.auto()
+            var config = Graphics.refined(choice.base)
+            config.method = method(from:choice)
             defaultPreset = choice.preset
-            defaultGraphics = Graphics.refined(choice.base)
+            defaultGraphics = config
         }
         let chosen = selected
         for id in games.filter({ $0.automatic == true }).map(\.id) {
             selected = id
-            automatic = true
+            graphics = suggested(choice)
+            edit { $0.automatic = true }
         }
         selected = chosen
     }
-    var suggestedGraphics: Graphics {
-        let choice = Graphics.auto()
+    var suggestedGraphics: Graphics { suggested(.auto()) }
+    private func suggested(_ choice: Graphics) -> Graphics {
         guard current?.supportsTuning != false else { return Graphics(preset:choice.preset) }
-        if choice.base.full { return Graphics.refined(choice.base, linked:current?.linked == true) }
         var config = Graphics.refined(choice.base, linked:current?.linked == true)
+        // A linked launcher makes frames its own way.
+        if current?.linked != true { config.method = method(from:choice) }
+        if choice.base.full { return config }
         if !engine.isEmpty && URL(fileURLWithPath:engine).standardizedFileURL.path != Installer.root.standardizedFileURL.path &&
             !FileManager.default.fileExists(atPath:engine+"/.silvex-timing") {
             config.presentHz = nil
         }
         return config
+    }
+    /// The method for this Mac, if the engine has a choice of them. WinMac 1.3 is the first that does.
+    private func method(from choice: Graphics) -> FrameMethod? {
+        let modern = !engine.isEmpty && FileManager.default.fileExists(atPath:engine+"/.silvex-next")
+        return modern ? choice.method : nil
     }
     mutating func beginProfile() {
         let active = graphics

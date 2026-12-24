@@ -152,6 +152,11 @@ struct Library: Codable {
     var format: Int?
     var current: Game? { games.first { $0.id == selected } ?? games.first }
     var preset: Preset { .find(current?.preset ?? defaultPreset) }
+    mutating func setEngine(_ root: URL) {
+        // Games can be added before setup, and a repair may change the engine in place.
+        engine = root.path
+        refreshAutomatic()
+    }
     mutating func edit(_ update: (inout Game) -> Void) {
         if let id = current?.id, let i = games.firstIndex(where: { $0.id == id }) { update(&games[i]) }
     }

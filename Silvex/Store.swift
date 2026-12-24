@@ -265,7 +265,7 @@ enum Session {
             library = try Library.openForUpgrade()
             recovery = game?.pendingProfile != nil
             if recovery { status = "Session interrupted · Check Graphics" }
-            if library.engine.isEmpty && Installer.ready { library.engine = Installer.root.path }
+            if library.engine.isEmpty && Installer.ready { library.setEngine(Installer.root) }
             persistent = true
         } catch {
             problem = "Cannot read Library.json. Your original file will be preserved. \(error.localizedDescription)"
@@ -474,7 +474,7 @@ enum Session {
         useEngine(root)
     }
     func useEngine(_ root: URL) {
-        library.engine = root.path
+        library.setEngine(root)
         requirement = nil
         toolkit = nil
         confirmed.removeAll()
