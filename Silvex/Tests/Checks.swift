@@ -493,8 +493,16 @@ import Foundation
         precondition(sample.intervals?.count == 39)
         precondition(Sample.read(line+",")?.intervals == nil && Sample.read(line+"0")?.intervals == nil)
         precondition(Sample.read(line.replacingOccurrences(of:"real=39",with:"real=38"))?.intervals == nil)
+        // A hidden window still detects missing telemetry and samples GPU use in a test.
+        store.gpu = -1
+        store.ram = -1
+        store.sample = sample
+        store.refresh(visible:false)
+        precondition(store.sample == nil && store.gpu == -1 && store.ram == -1)
         store.handleSample(sample)
         store.startMeasurement()
+        store.refresh(visible:false)
+        precondition(store.measuring && store.gpu != -1 && store.ram == -1)
         for t in 7...67 {
             var next = sample
             next.time = Double(t)
@@ -504,6 +512,8 @@ import Foundation
         precondition(!store.measuring && store.runs.count == 1)
         let report = store.runs[0]
         precondition(report.fps == 39 && report.gap == 50 && report.low == 20 && report.cleanTarget)
+        store.refresh(visible:true)
+        precondition(store.ram != -1)
         store.endTracking()
         store.busy = ""
         lib = try JSONDecoder().decode(Library.self,from:JSONEncoder().encode(store.library))

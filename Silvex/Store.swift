@@ -278,7 +278,7 @@ enum Session {
         memoryWatch = watch
         watch.resume()
         scanCache()
-        refresh()
+        refresh(visible:true)
         checkSteps()
     }
 
@@ -362,24 +362,31 @@ enum Session {
         scanCache()
     }
     func refresh() {
+        refresh(visible:NSApp?.occlusionState.contains(.visible) ?? true)
+    }
+    func refresh(visible: Bool) {
+        let now = Date()
         if tracking && !missing && shaders.latest == nil {
-            launchSeconds = max(0,Int(Date().timeIntervalSince(launchStart)))
+            launchSeconds = max(0,Int(now.timeIntervalSince(launchStart)))
         }
-        if tracking, shaders.latest != nil, Date().timeIntervalSince(queueDate) > 15 {
+        if tracking, shaders.latest != nil, now.timeIntervalSince(queueDate) > 15 {
             missing = true
             if measuring { cancelMeasurement(); status = "Benchmark stopped · missing shader data" }
             shaders = ShaderQueue()
             waiting = false
         }
-        if page == .shaders && Date().timeIntervalSince(scanDate) >= 30 { scanCache() }
-        gpu = Hardware.gpu()
-        ram = Hardware.ram()
-        heat = ProcessInfo.processInfo.thermalState
-        loadScene()
-        if sample != nil && Date().timeIntervalSince(sampleAt) > 14 {
+        if sample != nil && now.timeIntervalSince(sampleAt) > 14 {
             sample = nil
             if measuring { measuring = false; benchmark = Benchmark(); status = "Benchmark stopped · missing FPS data" }
         }
+        // Keep timeout detection and benchmark samples running behind the game.
+        // A hidden dashboard doesn't need fresh meters, a screenshot or a cache scan.
+        if visible || measuring { gpu = Hardware.gpu() }
+        guard visible else { return }
+        if page == .shaders && now.timeIntervalSince(scanDate) >= 30 { scanCache() }
+        ram = Hardware.ram()
+        heat = ProcessInfo.processInfo.thermalState
+        loadScene()
     }
     /// The engine replaces this file while a game runs.
     func loadScene() {
