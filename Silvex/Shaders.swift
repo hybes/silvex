@@ -104,52 +104,93 @@ enum ShaderCache {
     private struct Entry: Equatable {
         let name: String
         let size: Int64
-        let modified: Date
+        let seconds, nanoseconds: Int // when it was last modified
     }
+    /// Gets a file's folder as a prefix for its name. Only a backup needs to join them. Its names never come from
+    /// listed paths, because Foundation lists a folder below /var as /private/var.
+    private typealias Visitor = (_ prefix: String, _ name: String, _ info: stat) throws -> Void
     private static let fm = FileManager.default
-    private static func entries(_ source: URL) throws -> [Entry] {
+
+    private static func isPipelineArchive(_ name: String) -> Bool {
+        name.hasPrefix("pipelines") && (name as NSString).pathExtension == "metallib"
+    }
+    private static func isShader(_ name: String) -> Bool {
+        guard name.hasSuffix(".ir") else { return false }
+        let key = name.dropLast(3)
+        // The engine's names are ASCII, and bytes are several times quicker to check than characters.
+        if key.utf8.count == 64 { return key.utf8.allSatisfy { isxdigit(Int32($0)) != 0 } }
+        return key.count == 64 && key.allSatisfy(\.isHexDigit)
+    }
+    /// The same error Foundation gives for a folder it cannot list.
+    private static func unreadable(_ dir: URL, _ code: Int32) -> CocoaError {
+        let known: [Int32:CocoaError.Code] = [EACCES:.fileReadNoPermission,EPERM:.fileReadNoPermission,ENOENT:.fileReadNoSuchFile]
+        return CocoaError(known[code] ?? .fileReadUnknown,userInfo:[NSFilePathErrorKey:dir.path])
+    }
+    /// Reads one folder, an entry at a time. A URL for each of its thousands of files
+    /// takes several times as long, and all of them are in memory at once.
+    private static func scan(_ dir: URL, prefix: String, where included: (String) -> Bool, _ visit: Visitor) throws {
+        // A folder that can be listed but not entered must not pass for an empty one.
+        guard access(dir.path,X_OK) == 0, let list = opendir(dir.path) else { throw unreadable(dir,errno) }
+        defer { closedir(list) }
+        // Not `pointee.d_name`: that is always 1,024 bytes, and an entry ends with its name.
+        let offset = MemoryLayout<dirent>.offset(of:\.d_name)!
+        while true {
+            errno = 0
+            guard let item = readdir(list) else {
+                if errno != 0 { throw unreadable(dir,errno) }
+                return
+            }
+            let name = String(cString:(UnsafeRawPointer(item)+offset).assumingMemoryBound(to:CChar.self))
+            guard included(name) else { continue }
+            var info = stat()
+            guard fstatat(dirfd(list),name,&info,AT_SYMLINK_NOFOLLOW) == 0 else {
+                if errno == ENOENT { continue } // deleted since it was listed
+                throw unreadable(dir,errno)
+            }
+            if info.st_flags & UInt32(UF_HIDDEN) != 0 { continue }
+            guard info.st_mode & S_IFMT == S_IFREG else { throw Problem("Invalid file in the Metal shader cache.") }
+            try visit(prefix,name,info)
+        }
+    }
+    /// Finds and checks every recognised file.
+    private static func forEachFile(in source: URL, _ visit: Visitor) throws {
         let root = source.standardizedFileURL
         guard root.path != "/", root.path == root.resolvingSymlinksInPath().path else {
             throw Problem("The shader folder must be a local directory without links.")
         }
-        if !fm.fileExists(atPath:root.path) { return [] }
-        let keys: Set<URLResourceKey> = [.isDirectoryKey,.isSymbolicLinkKey,.isRegularFileKey,.fileSizeKey,.contentModificationDateKey]
-        func children(_ dir: URL) throws -> [URL] {
-            try fm.contentsOfDirectory(at:dir,includingPropertiesForKeys:Array(keys),options:.skipsHiddenFiles)
-        }
-        var items = [Entry]()
-        for folder in try children(root) {
+        if !fm.fileExists(atPath:root.path) { return }
+        let keys: Set<URLResourceKey> = [.isDirectoryKey,.isSymbolicLinkKey,.nameKey]
+        for folder in try fm.contentsOfDirectory(at:root,includingPropertiesForKeys:Array(keys),options:.skipsHiddenFiles) {
             let name = folder.lastPathComponent
             // metal-cache-v1-f1010 (WinMac 1.2), metal-cache-m4-v2-f1010-c0123456789abcdef-h1 (1.3).
             guard name.range(of:"^metal-cache-(m4-)?v[0-9]+-f[0-9]+(-c?[0-9a-f]+)?(-h[0-9a-f]+)?$",options:.regularExpression) != nil else { continue }
             let meta = try folder.resourceValues(forKeys:keys)
             guard meta.isDirectory == true, meta.isSymbolicLink == false else { throw Problem("Invalid Metal cache folder.") }
-            var candidates = try children(folder).filter { $0.lastPathComponent.hasPrefix("pipelines") && $0.pathExtension == "metallib" }
+            try scan(folder,prefix:name+"/",where:isPipelineArchive,visit)
             let ir = folder.appendingPathComponent("ir",isDirectory:true)
             if fm.fileExists(atPath:ir.path) {
                 let info = try ir.resourceValues(forKeys:keys)
                 guard info.isDirectory == true && info.isSymbolicLink == false else { throw Problem("Invalid shader subfolder.") }
-                candidates += try children(ir).filter { url in
-                    let key = url.deletingPathExtension().lastPathComponent
-                    return url.pathExtension == "ir" && key.count == 64 && key.allSatisfy { $0.isHexDigit }
-                }
+                // A backup compares paths, so the prefix is spelled as on disk.
+                try scan(ir,prefix:"\(name)/\(info.name ?? "ir")/",where:isShader,visit)
             }
-            for file in candidates {
-                let info = try file.resourceValues(forKeys:keys)
-                guard info.isRegularFile == true, info.isSymbolicLink == false,
-                      let bytes = info.fileSize, let modified = info.contentModificationDate else {
-                    throw Problem("Invalid file in the Metal shader cache.")
-                }
-                let relative = String(file.path.dropFirst(root.path.count+1))
-                items.append(Entry(name:relative,size:Int64(bytes),modified:modified))
-            }
+        }
+    }
+    private static func entries(_ source: URL) throws -> [Entry] {
+        var items = [Entry]()
+        try forEachFile(in:source) { prefix,name,info in
+            items.append(Entry(name:prefix+name,size:info.st_size,seconds:info.st_mtimespec.tv_sec,nanoseconds:info.st_mtimespec.tv_nsec))
         }
         return items.sorted { $0.name < $1.name }
     }
 
     static func measure(_ root: URL) throws -> CacheSummary {
-        let list = try entries(root)
-        return CacheSummary(files:list.count,bytes:list.reduce(0) { $0 + $1.size })
+        var summary = CacheSummary()
+        try forEachFile(in:root) { _,_,info in
+            summary.files += 1
+            summary.bytes += info.st_size
+        }
+        return summary
     }
 
     static func backup(_ root: URL, into parent: URL) throws -> URL {

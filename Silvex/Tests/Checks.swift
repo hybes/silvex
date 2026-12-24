@@ -17,6 +17,7 @@ import Foundation
         try performanceTests(base)
         try checkAirProfile()
         try checkSession(base)
+        try checkShaderCache(base)
         let files = base.appendingPathComponent("Two Words")
         let backend = base.appendingPathComponent("engine")
         var managedLibrary = Library()

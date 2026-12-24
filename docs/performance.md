@@ -102,6 +102,13 @@ In four runs of WinMac's `tools/macos/tests/clamp-barrier.sh`, both paths return
 
 From the repository, run `./Silvex/Tests/check.sh --measure` to time the release build's log reader and shader cache scan. It creates 50,000 synthetic log lines and 10,000 small shader files in a temporary directory, verifies the results and removes the files. The median of five runs excludes warm-up and fixture creation. CPU time counts only the launcher. Elapsed time includes waiting for the log producer or the filesystem.
 
+On a 24 GB M5 Air, two runs of the same test against Silvex 1.2.3 and this branch gave these CPU times. The log test represents a burst of output. Normal play produces fewer lines.
+
+| Workload | Silvex 1.2.3 | M5 Air branch |
+| --- | --- | --- |
+| 50,000 log lines | 141–142 ms | 18–20 ms |
+| 10,000 shader files | 166–167 ms | 16–17 ms |
+
 ## Measure
 
 1. Restart the game, wait until **Shaders** shows a clear queue, then play the same route for three minutes before you measure. A cool Mac flatters every setting.
