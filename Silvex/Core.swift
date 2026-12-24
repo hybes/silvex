@@ -252,8 +252,13 @@ struct Job {
         guard let game else { throw Problem("Add a game first.") }
         env["SILVEX_SAVED_ID"] = "1"
         env["SILVEX_SHADER_STATUS"] = "1"
-        if library.graphics.lightWorld == true { env["SILVEX_LIGHT_WORLD"] = "1" }
-        env["SILVEX_PRESENT_HZ"] = String(library.graphics.pacing)
+        let graphics = library.graphics
+        if graphics.lightWorld == true { env["SILVEX_LIGHT_WORLD"] = "1" }
+        // WinMac 1.3 takes the same Auto rate shown in Graphics. Reuse the app's
+        // hardware check so the launcher can skip system_profiler on an Air.
+        // Older engines have their own pacing rules. Zero keeps their Auto mode.
+        let modern = fm.fileExists(atPath:root.appendingPathComponent(".silvex-next").path)
+        env["SILVEX_PRESENT_HZ"] = String(modern ? (graphics.resolvedRate() ?? 0) : graphics.pacing)
         if library.hidesScene != true { env["SILVEX_PICTURE"] = Library.scene.path }
         env["WINMAC_METAL_CACHE"] = library.cacheRoot?.path
         return Job(script:script,arguments:[choice,game.path],environment:env)

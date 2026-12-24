@@ -135,6 +135,7 @@ import Foundation
             precondition(job.arguments == [String(preset.id),exe.path])
             precondition(job.environment["SILVEX_FULLSCREEN"] == "1")
             precondition(job.environment["WINMAC_ROOT"] == backend.path)
+            precondition(job.environment["SILVEX_PRESENT_HZ"] == "0")
             var measured: Sample?
             var queued: ShaderTick?
             try Session.run(job,queue:{ queued=$0 }) { measured=$0 }
@@ -143,6 +144,19 @@ import Foundation
             precondition(job.environment["WINMAC_METAL_CACHE"] == lib.cacheRoot?.path)
             precondition(measured?.real == 16 && measured?.total == 28)
         }
+        let modern = backend.appendingPathComponent(".silvex-next")
+        try Data().write(to:modern)
+        var pacedGame = lib
+        for (graphics, expected) in [(Graphics(preset:7), Hardware.fanless ? "20" : "0"),
+                                     (Graphics(preset:7,generation:false), "0"),
+                                     (Graphics(preset:7,presentHz:24), "24"),
+                                     (Graphics(preset:10), "30")] {
+            pacedGame.graphics = graphics
+            let job = try Job.make(pacedGame,check:false,bundle:kit)
+            precondition(job.environment["SILVEX_PRESENT_HZ"] == expected)
+            precondition(pacedGame.graphics == graphics)
+        }
+        try fm.removeItem(at:modern)
         let player = kit.appendingPathComponent("Play Silvex.command"), working = try Data(contentsOf:player)
         func ends(_ body:String) throws -> String {
             try Data(("cat <<'LOG'\n" + body + "\nLOG\nexit 1\n").utf8).write(to:player)
@@ -168,6 +182,7 @@ import Foundation
             let job = try Job.make(lib,check:false,bundle:kit)
             precondition(job.arguments == ["--silvex",String(n < 6 ? n : [3,4,5,5,3][n-6])])
             precondition(job.environment["SILVEX_FULLSCREEN"] == nil)
+            precondition(job.environment["SILVEX_PRESENT_HZ"] == nil)
             precondition(job.environment["WINMAC_METAL_FPS_OVERLAY"] == "1")
             precondition(job.environment["WINMAC_METAL_CACHE"] == nil)
         }
