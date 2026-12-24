@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
+import Combine
 
 struct SetupPage: View {
     @ObservedObject var store: Store
