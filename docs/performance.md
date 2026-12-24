@@ -98,6 +98,10 @@ With WinMac 1.3-6, Automatic keeps the Metal 4 compute encoder open and uses a b
 
 In four runs of WinMac's `tools/macos/tests/clamp-barrier.sh`, both paths returned the expected results for all 79,684 dispatches per run. The best time over 20 trials of 1,000 small dispatches was 2.27–2.31 ms with the barrier and 15.46–16.68 ms with the default. The test isolates GPU scheduling and does not predict game FPS.
 
+### Measure launcher overhead
+
+From the repository, run `./Silvex/Tests/check.sh --measure` to time the release build's log reader and shader cache scan. It creates 50,000 synthetic log lines and 10,000 small shader files in a temporary directory, verifies the results and removes the files. The median of five runs excludes warm-up and fixture creation. CPU time counts only the launcher. Elapsed time includes waiting for the log producer or the filesystem.
+
 ## Measure
 
 1. Restart the game, wait until **Shaders** shows a clear queue, then play the same route for three minutes before you measure. A cool Mac flatters every setting.

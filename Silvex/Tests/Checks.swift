@@ -8,6 +8,10 @@ import Foundation
     @MainActor static func main() throws {
         let fm = FileManager.default
         let base = URL(fileURLWithPath:CommandLine.arguments[1]).resolvingSymlinksInPath()
+        if CommandLine.arguments.dropFirst(2).first == "--measure" {
+            try measureLauncher(base)
+            return
+        }
         try installTests(base)
         try progressTests(base)
         try performanceTests(base)
