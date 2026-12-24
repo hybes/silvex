@@ -1,0 +1,116 @@
+--- a/tools/macos/metal-bridge.sh
++++ b/tools/macos/metal-bridge.sh
+@@ -3129,9 +3129,25 @@
+ static void keep_heaps(NSUInteger out[3]);
+ struct release_args { u64 handle; };
+ #include "shadow-blur.h"
+-// Bumped whenever a heap-backed texture is released or a texture heap is
+-// pruned, invalidating cached "heap too full" hints in `alloc_private_texture`.
++// Cached "heap too full" hints in `alloc_private_texture` are valid for one
++// generation of their heap: `tex_heap_free_gen` (every heap; bumped when a heap
++// is pruned and at each prune check below) plus the heap's own counter, bumped
++// when a texture or view in it is released. Heaps may share a counter, which
++// only drops a hint early. Both only rise, so an old sum never comes back.
++#define TEX_HEAP_GENS 1024u
+ static _Atomic u64 tex_heap_free_gen = 1;
++static _Atomic u64 tex_heap_gens[TEX_HEAP_GENS];
++static inline _Atomic u64 *tex_heap_gen_of(uintptr_t heap_ptr)
++{
++    return &tex_heap_gens[((heap_ptr >> 4) ^ (heap_ptr >> 14)) & (TEX_HEAP_GENS - 1u)];
++}
++// Read before the heap is asked for its room: a release during the question
++// then leaves the recorded hint a generation behind.
++static inline u64 tex_heap_gen(uintptr_t heap_ptr)
++{
++    return atomic_load_explicit(&tex_heap_free_gen, memory_order_acquire)
++         + atomic_load_explicit(tex_heap_gen_of(heap_ptr), memory_order_acquire);
++}
+
+ static void conc_drop(u64 handle);
+ static NTSTATUS release_handle(void *p)
+@@ -3143,20 +3159,24 @@
+         id object = (__bridge_transfer id)(void *)(uintptr_t)a->handle;
+         // Heap-backed resources stay resident via their owning MTLHeap and are
+         // never added to or removed from the residency set individually.
+-        int from_heap = [object conformsToProtocol:@protocol(MTLResource)] && [(id<MTLResource>)object heap] != nil;
+-        int is_tex = [object conformsToProtocol:@protocol(MTLTexture)];
++        // A failed conformsToProtocol: walks every superclass (about 0.3 us), so
++        // each kind is only asked for where the ones before leave it possible.
++        int is_res = [object conformsToProtocol:@protocol(MTLResource)];
++        uintptr_t heap_ptr = is_res ? (uintptr_t)(__bridge void *)[(id<MTLResource>)object heap] : 0;
++        int from_heap = heap_ptr != 0;
++        int is_tex = is_res && [object conformsToProtocol:@protocol(MTLTexture)];
+         // Texture views and typed buffer views inherit residency from their parent
+         // resource and are never added to the residency set individually.
+         int is_view = is_tex && (((id<MTLTexture>)object).parentTexture != nil || ((id<MTLTexture>)object).buffer != nil);
+         if (!from_heap && !is_view && [object conformsToProtocol:@protocol(MTLAllocation)]) {
+             unresident(object);
+         }
+-        if ([object conformsToProtocol:@protocol(MTLHeap)] && ((id<MTLHeap>)object).type == MTLHeapTypePlacement) {
++        if (!is_res && [object conformsToProtocol:@protocol(MTLHeap)] && ((id<MTLHeap>)object).type == MTLHeapTypePlacement) {
+             atomic_fetch_sub(&placed_heaps, 1);
+             atomic_fetch_sub(&placed_heap_bytes, (long long)((id<MTLHeap>)object).size);
+         }
+         if (!from_heap) {
+-            if ([object conformsToProtocol:@protocol(MTLBuffer)]) {
++            if (is_res && !is_tex && [object conformsToProtocol:@protocol(MTLBuffer)]) {
+                 u64 n = ((id<MTLBuffer>)object).length;
+                 atomic_fetch_sub([((id<MTLBuffer>)object).label isEqualToString:@"w"] ? &mem_wrap : &mem_buf, (long long)n);
+             } else if (is_tex && !is_view) {
+@@ -3165,7 +3185,8 @@
+         }
+         object = nil;
+         if (from_heap && is_tex) {
+-            atomic_fetch_add_explicit(&tex_heap_free_gen, 1, memory_order_release);
++            // Views too: one may be the last to hold its texture.
++            atomic_fetch_add_explicit(tex_heap_gen_of(heap_ptr), 1, memory_order_release);
+         }
+         if (from_heap) {
+             static _Atomic u64 heap_releases = 0;
+@@ -3173,6 +3194,9 @@
+             u64 now = now_ns(), last = atomic_load(&last_prune_ns);
+             if ((atomic_fetch_add(&heap_releases, 1) & 255) == 255 || now - last > 1000000000ull) {
+                 atomic_store(&last_prune_ns, now);
++                // Metal can free a texture after its release here (work in flight
++                // holds it), so every hint is also dropped now and then.
++                atomic_fetch_add_explicit(&tex_heap_free_gen, 1, memory_order_release);
+                 prune_empty_tex_heaps();
+             }
+         }
+@@ -8657,8 +8681,8 @@
+
+ // WINMAC_METAL_TEX_HEAP_CACHE (default off; "1" enables): 512-slot 2-way cache
+ // of per-heap `maxAvailableSizeWithAlignment:` upper bounds, invalidated by
+-// `tex_heap_free_gen` when any heap-backed texture is released or pruned, plus
+-// unlocked new-heap creation.
++// `tex_heap_gen` when a texture of that heap is released or a heap is pruned,
++// plus unlocked new-heap creation.
+ static int tex_heap_cache_on(void)
+ {
+     static int v = -1;
+@@ -8705,9 +8729,9 @@
+         dst = a;
+     } else if (b->heap_ptr == heap_ptr && b->align == align) {
+         dst = b;
+-    } else if (a->free_gen != cur_gen) {
++    } else if (a->free_gen != tex_heap_gen(a->heap_ptr)) {
+         dst = a;
+-    } else if (b->free_gen != cur_gen) {
++    } else if (b->free_gen != tex_heap_gen(b->heap_ptr)) {
+         dst = b;
+     } else {
+         dst = a;
+@@ -8742,12 +8766,12 @@
+     NSUInteger heap_bytes = is_rt ? RT_HEAP_BYTES : tex_heap_bytes();
+     id<MTLTexture> t = nil;
+     NSUInteger count = pool.count;
+-    u64 cur_gen = use_cache ? atomic_load_explicit(&tex_heap_free_gen, memory_order_acquire) : 0;
+     // First-fit from oldest heap so long-lived textures pack into early heaps
+     // and newer heaps empty out cleanly after loading bursts.
+     for (NSUInteger k = 0; k < count; k++) {
+         id<MTLHeap> h = pool[k];
+         uintptr_t hp = (uintptr_t)(__bridge void *)h;
++        u64 cur_gen = use_cache ? tex_heap_gen(hp) : 0;
+         if (use_cache && tex_hint_skip_locked(hp, sa.align, cur_gen, sa.size)) {
+             continue;
+         }

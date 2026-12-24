@@ -294,7 +294,13 @@ preset_next() {
     printf -v WINMAC_RENDER_SCALE '%d.%02d' $(( scale / 100 )) $(( scale % 100 ))
     export WINMAC_RENDER_SCALE
   fi
-  export WINMAC_SET=16gb WINMAC_CONSOLE=series-s WINMAC_GPU=metal RAYS=0 WINMAC_KEYMAP=pc WINMAC_KEYS="${SILVEX_TEST_KEYS:-}"
+  # Use the same lighting for shader preparation and play. WinMac's hardware
+  # path traces the indoor light probes that the fast preset approximates.
+  case "${SILVEX_RAY_TRACING:-0}" in
+    0|1) export RAYS="${SILVEX_RAY_TRACING:-0}" ;;
+    *) fail 'Invalid lighting setting.' ;;
+  esac
+  export WINMAC_SET=16gb WINMAC_CONSOLE=series-s WINMAC_GPU=metal WINMAC_KEYMAP=pc WINMAC_KEYS="${SILVEX_TEST_KEYS:-}"
   export WINMAC_OUTPUT="$output" WINMAC_FIDELITYFX_METALFX=temporal
   export WINMAC_METALFX_FG=$(( fg > 1 )) WINMAC_FG_MULTIPLIER=$(( fg > 1 ? fg : 2 ))
   unset WINMAC_FRAME_RATE_START

@@ -80,12 +80,13 @@ The gameplay figures below come from a 16 GB M5 MacBook Air. This fork also has 
 **Graphics** also sets the resolution, render scale, sharpness, water, view distance, traffic and crowds. Changes apply the next time you play. The two that matter most for smoothness:
 
 - **Frame rate** is the most frames the game renders each second. **Auto** holds a MacBook Air to 20 in the game world, so heat does not slow it down halfway through. The intro and menus run at 30.
-- **Render scale** stops at 66% for a 1080p output, or 62% with Ultra water. The game itself cannot start with a larger picture: it runs out of the memory it sets aside for it.
+- **Render scale** stops at 66% for 1080p output, or 62% with Ultra water. Larger pictures can exceed the render memory available in the Series S profile used by Silvex.
 - **Frame generation** is how many frames you see for each rendered one. 20 rendered at 2x shows up to 40, and at 3x up to 60. 3x and 4x can smear fast motion, and have not been tested in long play.
 
 Also on that page:
 
-- **Picture fixes** are off, because they cost frames: steadier thin edges, smoother light, and reflections on car glass without blocks. Turn them on if your Mac has speed to spare.
+- **Graphics → Picture fixes → Ray-traced lighting** uses hardware ray tracing on supported Macs with WinMac 1.3. Try it if characters look sunlit indoors. It can lower the frame rate. Switching it off restores the faster lighting.
+- **Picture fixes** also includes steadier thin edges, smoother light and reflections on car glass without blocks. These options start off and can cost frames.
 - **How frames are made** chooses the method for generated frames. **Fast** reduces the GPU work on the 24 GB M5 Air in Automatic. Try **Smart** for more detail in smoke or fine wires. Manual presets still use Smart. Before M5, all four use Apple's MetalFX.
 - **Screen effects** turns off blur, dark corners and heat haze. **Richer trees and grass** and **Richer light and surfaces** go above the Xbox Series S picture, and cost frames.
 
@@ -124,7 +125,9 @@ Pair a DualSense, DualShock or Xbox controller in macOS, or use the keyboard and
 > [!TIP]
 > If W walks when you want to drive, let go of it and tap **G**. In a boat, tap **H** and hold **W**.
 
-**Controls → Remap Buttons and Keys** changes them.
+On WinMac 1.3, **Controls → Controller → Button prompts** sets the icons shown in the game. Choose **PlayStation** for a DualSense or DualShock. This keeps your existing button mappings. Changes apply on the next launch.
+
+Use **Remap Buttons** to change controller mappings. Older engines use **Remap Buttons and Keys**.
 
 **Full screen** uses macOS's own, and the game runs as an app of its own, called Silvex Game. macOS decides whether to turn on Game Mode for it. That part has not been confirmed yet.
 
@@ -193,13 +196,16 @@ You need an Apple Silicon Mac with Apple's Command Line Tools (`xcode-select --i
 git clone --branch performance/m5-air https://github.com/hybes/silvex.git
 ```
 
-For the M5 Air profile, mount the original [Silvex 1.2.3 disk image](https://github.com/zidhuship/silvex/releases/tag/v1.2.3). Build with its WinMac 1.3 engine. You still need Apple's Game Porting Toolkit for setup.
+Mount the original [Silvex 1.2.3 disk image](https://github.com/zidhuship/silvex/releases/tag/v1.2.3). The Air build checks its WinMac 1.3-6 archive and adds a second Metal bridge. Only a 24 GB M5 MacBook Air selects it. Other Macs keep the original bridge. You still need Apple's Game Porting Toolkit for setup.
 
 ```bash
-ENGINE_DIR="/Volumes/Silvex/Silvex.app/Contents/Resources" ./silvex/Silvex/build.sh --dmg
+cd silvex
+stock="/Volumes/Silvex/Silvex.app/Contents/Resources"
+python3 Silvex/Engine/Air/build.py "$stock/Engine.tar.xz" Silvex/build/air-engine
+ENGINE_DIR="$PWD/Silvex/build/air-engine" ./Silvex/build.sh --dmg
 ```
 
-The build prints the path to the app and its disk image. Omit `ENGINE_DIR` for a launcher that builds the older WinMac engine locally. That engine uses its own frame generation.
+Use a new output directory for each engine build. Add `--test` to the Python command to run the heap, Metal and shader checks on the Air. The tests also need Rosetta and `x86_64-w64-mingw32-gcc`. The build prints the path to the app and its disk image. Set `ENGINE_DIR="$stock"` to keep the original engine. Omit `ENGINE_DIR` for a launcher that builds the older WinMac engine locally.
 
 ## Verify or remove the patches
 

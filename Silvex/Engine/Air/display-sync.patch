@@ -1,0 +1,35 @@
+--- a/tools/metal/bridge/layer-hud.h
++++ b/tools/metal/bridge/layer-hud.h
+@@ -52,7 +52,12 @@
+                 // `WINMAC_METAL_DISPLAY_SYNC=0` presents without waiting for the display's refresh,
+                 // lifting the cap at the display rate (tearing possible). Default: on, as before.
+                 const char *ds = getenv("WINMAC_METAL_DISPLAY_SYNC");
+-                if (ds && strcmp(ds, "0") == 0) layer.displaySyncEnabled = NO;
++                if (ds && (!strcmp(ds, "0") || !strcmp(ds, "1"))) {
++                    // Wine owns the layer. Apply an explicit request in either direction.
++                    BOOL previous = layer.displaySyncEnabled;
++                    layer.displaySyncEnabled = ds[0] == '1';
++                    fprintf(stderr, "winmac_metal: display sync %d -> %d\n", (int)previous, (int)layer.displaySyncEnabled);
++                }
+                 NSView *metal = (__bridge NSView *)metal_view;
+                 if ([metal isKindOfClass:[NSView class]]) install_left_title(metal.window);
+ #if defined(__aarch64__)
+--- a/tools/metal/bridge/mtl4-fx.h
++++ b/tools/metal/bridge/mtl4-fx.h
+@@ -1620,6 +1620,16 @@
+         });
+     } else {
+         show(dq4);
++    }
++
++    // A retained texture can still be overwritten. When the display queue reads
++    // a game-owned plane, finish that read before the render queue reuses it.
++    // The forward signal is already enqueued above. This waits on the GPU for
++    // the final blit, never on the CPU for a display refresh. Interpolation's
++    // private copies already wait for their last reader when reused.
++    if (pipeline && ((src && present_src == src) || (a->overlay && overlay_pipeline))) {
++        [q4 waitForEvent:mtl4_disp_ev value:disp_done];
++        mtl4_disp_done_val = 0;
+     }
+
+     pthread_mutex_unlock(&submit_lock);

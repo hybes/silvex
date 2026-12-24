@@ -263,12 +263,31 @@ struct Job {
         // hardware check so the launcher can skip system_profiler on an Air.
         // Older engines have their own pacing rules. Zero keeps their Auto mode.
         let modern = fm.fileExists(atPath:root.appendingPathComponent(".silvex-next").path)
+        if modern {
+            if graphics.rayTracing == true && Graphics.supportsRayTracing { env["SILVEX_RAY_TRACING"] = "1" }
+            // Prompt artwork is independent of the keyboard layout and physical button mapping.
+            if library.input.enabled, let prompts = library.input.prompts {
+                env["WINMAC_PROMPTS"] = prompts.rawValue
+            }
+        }
         env["SILVEX_PRESENT_HZ"] = String(modern ? (graphics.resolvedRate() ?? 0) : graphics.pacing)
         // Keep the clamped arguments, but order their use with a Metal 4 barrier instead
         // of restarting the encoder for every batch. Only the tested Air and bridge opt in.
-        if modern, library.automatic, graphics.method == .fast, graphics == Graphics.auto(), FrameMethod.own,
-           PackedEngine.installedVersion(at:root) == "1.3-6" {
-            env["WINMAC_MTL4_CLAMP_BARRIER"] = "1"
+        if modern, FrameMethod.own, let version = PackedEngine.installedVersion(at:root) {
+            if version == "1.3-6-air1", Hardware.fanless, Hardware.chip == "Apple M5", Hardware.memory == 24 {
+                let bridge = root.appendingPathComponent("target/metal-air1")
+                let parts = ["x86_64-windows/winmac_metal.dll", "x86_64-unix/winmac_metal.so",
+                             "arm64-unix/winmac_metal.dylib", "gpu-family", "x86_64-unix/winmac-msc-worker"]
+                if parts.allSatisfy({ fm.isReadableFile(atPath:bridge.appendingPathComponent($0).path) }) {
+                    env["BRIDGE_DIR"] = "metal-air1"
+                    env["WINMAC_MTL4_CLAMP_BARRIER"] = "1"
+                    env["WINMAC_METAL_DISPLAY_SYNC"] = "1"
+                    // Keep game and render work ahead of background jobs on the four fast cores.
+                    env["WINMAC_THREAD_ORDER"] = "1"
+                }
+            } else if version == "1.3-6", library.automatic, graphics.method == .fast, graphics == Graphics.auto() {
+                env["WINMAC_MTL4_CLAMP_BARRIER"] = "1"
+            }
         }
         if library.hidesScene != true { env["SILVEX_PICTURE"] = Library.scene.path }
         env["WINMAC_METAL_CACHE"] = library.cacheRoot?.path

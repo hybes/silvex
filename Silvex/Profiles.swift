@@ -50,6 +50,8 @@ struct Graphics: Codable, Equatable {
     var steadyEdges: Bool?
     var smoothLight: Bool?
     var smoothGlass: Bool?
+    var rayTracing: Bool?
+    static let supportsRayTracing = MTLCreateSystemDefaultDevice()?.supportsRaytracing == true
     // The game's own screen effects. On unless turned off.
     var screenBlur: Bool?
     var darkCorners: Bool?
@@ -58,7 +60,7 @@ struct Graphics: Codable, Equatable {
     var richPlants: Bool?
     var richLight: Bool?
     var making: FrameMethod { method ?? .flow }
-    var touched: Bool { method != nil || [steadyEdges,smoothLight,smoothGlass].contains(true) || [screenBlur,darkCorners,heatHaze].contains(false) || richPlants == true || richLight == true }
+    var touched: Bool { method != nil || [steadyEdges,smoothLight,smoothGlass,rayTracing].contains(true) || [screenBlur,darkCorners,heatHaze].contains(false) || richPlants == true || richLight == true }
     static let rates = [20,24,30,40,60]
     // The most frames the game renders each second. 0 leaves it to the preset.
     var pacing: Int { presentHz.flatMap { Self.rates.contains($0) ? $0 : nil } ?? 0 }
@@ -143,7 +145,8 @@ struct Graphics: Codable, Equatable {
     }
     var lighter: Self {
         var result = self
-        if extraDetail == true { result.extraDetail = false }
+        if rayTracing == true { result.rayTracing = nil }
+        else if extraDetail == true { result.extraDetail = false }
         else if percent > 60 { result.scale = max(60,percent-10) }
         else if output != .hd { result.output = output == .full ? .plus : .hd }
         else if percent > 55 { result.scale = max(55,percent-5) }
@@ -155,11 +158,24 @@ extension Graphics {
     init(preset: Int) { self.init(preset:preset, output:Preset.find(preset).full ? .full : .hd) }
 }
 
+enum ButtonPrompts: String, Codable, CaseIterable {
+    case keyboard, playstation, xbox, nintendo
+    var label: String {
+        switch self {
+        case .keyboard: return "Keyboard"
+        case .playstation: return "PlayStation"
+        case .xbox: return "Xbox"
+        case .nintendo: return "Nintendo"
+        }
+    }
+}
+
 struct InputSettings: Codable {
     static let keyboard = "WASDFGHQEUOVRCPIJKLBXY"
     static let pad = "ABXYLR"
     var keys = keyboard
     var buttons = pad
+    var prompts: ButtonPrompts?
     var enabled = true
     var unified = false
     var rumble = false

@@ -56,6 +56,9 @@ struct GraphicsPanel: View {
     }
     @ViewBuilder private var fixes:some View {
         Heading("Picture fixes","wand.and.stars")
+        if Graphics.supportsRayTracing {
+            option("Ray-traced lighting","May lower the frame rate",\.rayTracing,usual:false)
+        }
         option("Steady edges","Stops railings, wires and window bars from blinking",\.steadyEdges,usual:false)
         option("Smooth light and shade","Clears dots on walls and grain in the shade under cars",\.smoothLight,usual:false)
         option("Smooth glass","Softens blocky reflections on car windows",\.smoothGlass,usual:false)

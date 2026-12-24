@@ -171,9 +171,12 @@ STUB
 cat > "$new/tools/macos/repro-native.sh" <<'STUB'
 #!/bin/bash
 set -eu
-if [[ "${WINMAC_PREWARM:-}" == recent ]]; then echo ready > "$TEST_REPORT.recent"; exit 1; fi
+if [[ "${WINMAC_PREWARM:-}" == recent ]]; then echo "$RAYS" > "$TEST_REPORT.lighting"; echo ready > "$TEST_REPORT.recent"; exit 1; fi
 [[ "$#" == 1 && "$1" == */Test.exe && "$WINMAC_ONE_PAD$WINMAC_APP" == 11 && "$WINMAC_APP_NAME" == 'Silvex Game' && "$SILVEX_TITLE" == 'Silvex by @zidhuxd' ]]
-[[ "$RAYS$WINMAC_GPU$WINMAC_SET$WINMAC_CONSOLE" == 0metal16gbseries-s && -z "$WINMAC_KEYS" && "$WINMAC_AUDIO_CUSHION_MS" == 60 ]]
+[[ "$RAYS" == "${EXPECT_RAYS:-0}" && "$WINMAC_GPU$WINMAC_SET$WINMAC_CONSOLE" == metal16gbseries-s && -z "$WINMAC_KEYS" && "$WINMAC_AUDIO_CUSHION_MS" == 60 ]]
+if [[ "$RAYS" == 1 ]]; then
+  [[ "$(cat "$TEST_REPORT.lighting")" == 1 && "$WINMAC_PROMPTS" == playstation && "$WINMAC_KEYMAP" == pc && "$WINMAC_DEPTH_OF_FIELD" == 0 ]]
+fi
 echo "$WINMAC_OUTPUT ${WINMAC_UPSCALER_MODE:-${WINMAC_RENDER_SCALE}} $WINMAC_METALFX_FG $WINMAC_FG_MULTIPLIER $WINMAC_DRAW_SCALE ${WINMAC_FRAME_RATE:-none}${WINMAC_FRAME_RATE_START:+ start $WINMAC_FRAME_RATE_START}" > "$TEST_REPORT"
 [[ "$WINMAC_METALFX_TEMPORAL_CLAMP" == 1 ]]
 echo "${WINMAC_METAL_DRAWABLE:-panel}" > "$TEST_REPORT.screen"
@@ -203,7 +206,9 @@ done <<'NEW'
 10 40 0 2 1280x720 60% 0 2 0.40 40
 NEW
 [[ $(cat "$TEST_REPORT.saves") == "$tmp/Engines/WinMac-1.2/target/wineprefix-play" && $(cat "$TEST_REPORT.recent") == ready && ! -e "$tmp/support/Saves/controls.ini" ]]
-for bad in SILVEX_SCREEN_SCALE=2 SILVEX_PRESENT_HZ=35 SILVEX_FG=2 SILVEX_SCALE=101 SILVEX_OUTPUT=4k; do
+[[ $(cat "$TEST_REPORT.lighting") == 0 ]]
+SILVEX_RAY_TRACING=1 EXPECT_RAYS=1 WINMAC_PROMPTS=playstation SILVEX_SCREEN_BLUR=0 next 7 "$tmp/Local Folder/Test.exe" >/dev/null
+for bad in SILVEX_SCREEN_SCALE=2 SILVEX_PRESENT_HZ=35 SILVEX_FG=2 SILVEX_SCALE=101 SILVEX_OUTPUT=4k SILVEX_RAY_TRACING=hybrid; do
   if env "$bad" WINMAC_SUPPORT_DIR="$tmp/support" WINMAC_ROOT="$new" SILVEX_SAVED_ID=1 "$launcher" 7 "$tmp/Local Folder/Test.exe" >/dev/null 2>&1; then echo "$bad accepted" >&2; exit 1; fi
 done
 [[ $(cat "$TEST_REPORT.screen") == panel ]]

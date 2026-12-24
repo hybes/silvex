@@ -1,0 +1,375 @@
+diff --color -ruN a/tools/macos/metal-bridge.sh b/tools/macos/metal-bridge.sh
+--- a/tools/macos/metal-bridge.sh
++++ b/tools/macos/metal-bridge.sh
+@@ -4781,6 +4781,9 @@
+
+ struct mfx_finish_args { uint32_t w, h; float sharpness, pad; };
+
++// The groups of 8x8 threads that mfx_finish and mfx_finish_rgb9e5 take: a thread makes 2x2 pixels.
++static inline MTLSize mfx_finish_groups(NSUInteger w, NSUInteger h) { return MTLSizeMake((w + 15) / 16, (h + 15) / 16, 1); }
++
+ static id<MTLComputePipelineState> mfx_finish_pipeline(int idx)
+ {
+     static id<MTLComputePipelineState> pipelines[3];
+@@ -4791,46 +4794,73 @@
+             "static inline uint pack_rgb9e5(float3 v) {\n"
+             "    float3 c = clamp(select(float3(0.0f), v, isfinite(v)), float3(0.0f), float3(65408.0f));\n"
+             "    float max_c = max(c.r, max(c.g, c.b));\n"
+-            "    int exp_shared = max(-16, (max_c > 0.0f) ? int(floor(log2(max_c))) : -16) + 16;\n"
+-            "    float denom = exp2(float(exp_shared - 24));\n"
+-            "    int max_m = int(floor(max_c / denom + 0.5f));\n"
+-            "    if (max_m == 512) { denom *= 2.0f; exp_shared += 1; }\n"
+-            "    uint r = min(511u, uint(floor(c.r / denom + 0.5f)));\n"
+-            "    uint g = min(511u, uint(floor(c.g / denom + 0.5f)));\n"
+-            "    uint b = min(511u, uint(floor(c.b / denom + 0.5f)));\n"
+-            "    return r | (g << 9u) | (b << 18u) | (uint(clamp(exp_shared, 0, 31)) << 27u);\n"
++            // The exponent is read from the float's bits, and the divisor is a power of two, so its reciprocal is exact.
++            "    int exp_shared = max(-16, int(as_type<uint>(max_c) >> 23 & 255u) - 127) + 16;\n"
++            "    float scale = as_type<float>(uint(151 - exp_shared) << 23);\n"
++            "    if (int(floor(max_c * scale + 0.5f)) == 512) { scale *= 0.5f; exp_shared += 1; }\n"
++            "    uint3 q = min(uint3(511u), uint3(floor(c * scale + 0.5f)));\n"
++            "    return q.r | (q.g << 9u) | (q.b << 18u) | (uint(exp_shared) << 27u);\n"
+             "}\n"
+             "static inline float luma(float3 v) { return dot(max(v, 0.0f), float3(0.2126f, 0.7152f, 0.0722f)); }\n"
+             "static inline float3 to_perceptual(float3 v) { float3 c = max(select(float3(0.0f), v, isfinite(v)), 0.0f); return c / (1.0f + luma(c)); }\n"
+             "static inline float3 from_perceptual(float3 v) { return v / max(1.0f - luma(v), 1e-4f); }\n"
+-            "static inline float3 cas_sample(texture2d<float, access::read> src, uint2 p, Args a) {\n"
+-            "    float3 c = src.read(p).rgb;\n"
+-            "    if (a.sharpness <= 0.001f) return c;\n"
+-            "    uint2 hi = uint2(a.w - 1u, a.h - 1u);\n"
+-            "    float3 tc = to_perceptual(c);\n"
+-            "    float3 tn = to_perceptual(src.read(uint2(p.x, p.y > 0u ? p.y - 1u : 0u)).rgb);\n"
+-            "    float3 ts = to_perceptual(src.read(uint2(p.x, min(p.y + 1u, hi.y))).rgb);\n"
+-            "    float3 tw = to_perceptual(src.read(uint2(p.x > 0u ? p.x - 1u : 0u, p.y)).rgb);\n"
+-            "    float3 te = to_perceptual(src.read(uint2(min(p.x + 1u, hi.x), p.y)).rgb);\n"
++            // The order of this sum is fixed: free to share it between the four pixels, the compiler changes last bits.
++            "static inline float3 around(float3 n, float3 s, float3 w, float3 e) {\n"
++            "#pragma METAL fp math_mode(safe)\n"
++            "    return ((n + s) + w) + e;\n"
++            "}\n"
++            "static inline float3 cas(float3 tc, float3 tn, float3 ts, float3 tw, float3 te, float sharpness) {\n"
+             "    float3 mn = min(tc, min(min(tn, ts), min(tw, te)));\n"
+             "    float3 mx = max(tc, max(max(tn, ts), max(tw, te)));\n"
+             "    float3 amp = sqrt(clamp(min(mn, 1.0f - mx) / max(mx, 1e-5f), 0.0f, 1.0f));\n"
+-            "    float3 wt = amp * (-0.125f * clamp(a.sharpness, 0.0f, 1.0f));\n"
+-            "    float3 out_t = clamp((tc + (tn + ts + tw + te) * wt) / (1.0f + 4.0f * wt), mn, mx);\n"
++            "    float3 wt = amp * (-0.125f * clamp(sharpness, 0.0f, 1.0f));\n"
++            "    float3 out_t = clamp((tc + around(tn, ts, tw, te) * wt) / (1.0f + 4.0f * wt), mn, mx);\n"
+             "    return max(from_perceptual(out_t), 0.0f);\n"
+             "}\n"
++            // A thread makes 2x2 pixels (mfx_finish_groups): 12 reads for the four, not 5 for each.
++            "struct Quad { float4 c[4]; };\n"
++            "static inline Quad cas_quad(texture2d<float, access::read> src, uint2 p, Args a) {\n"
++            "    uint2 hi = uint2(a.w - 1u, a.h - 1u), q = min(p + 1u, hi);\n"
++            "    Quad o;\n"
++            "    o.c[0] = src.read(p); o.c[1] = src.read(uint2(q.x, p.y));\n"
++            "    o.c[2] = src.read(uint2(p.x, q.y)); o.c[3] = src.read(q);\n"
++            "    if (a.sharpness <= 0.001f) return o;\n"
++            "    uint2 lo = uint2(p.x > 0u ? p.x - 1u : 0u, p.y > 0u ? p.y - 1u : 0u), up = min(p + 2u, hi);\n"
++            "    float3 c0 = to_perceptual(o.c[0].rgb), c1 = to_perceptual(o.c[1].rgb);\n"
++            "    float3 c2 = to_perceptual(o.c[2].rgb), c3 = to_perceptual(o.c[3].rgb);\n"
++            "    float3 n0 = to_perceptual(src.read(uint2(p.x, lo.y)).rgb), n1 = to_perceptual(src.read(uint2(q.x, lo.y)).rgb);\n"
++            "    float3 s2 = to_perceptual(src.read(uint2(p.x, up.y)).rgb), s3 = to_perceptual(src.read(uint2(q.x, up.y)).rgb);\n"
++            "    float3 w0 = to_perceptual(src.read(uint2(lo.x, p.y)).rgb), w2 = to_perceptual(src.read(uint2(lo.x, q.y)).rgb);\n"
++            "    float3 e1 = to_perceptual(src.read(uint2(up.x, p.y)).rgb), e3 = to_perceptual(src.read(uint2(up.x, q.y)).rgb);\n"
++            "    o.c[0].rgb = cas(c0, n0, c2, w0, c1, a.sharpness);\n"
++            "    o.c[1].rgb = cas(c1, n1, c3, c0, e1, a.sharpness);\n"
++            "    o.c[2].rgb = cas(c2, c0, s2, w2, c3, a.sharpness);\n"
++            "    o.c[3].rgb = cas(c3, c1, s3, c2, e3, a.sharpness);\n"
++            "    return o;\n"
++            "}\n"
+             "kernel void mfx_finish(texture2d<float, access::read> src [[texture(0)]],\n"
+             "                       texture2d<float, access::write> dst [[texture(1)]],\n"
+-            "                       constant Args &a [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {\n"
++            "                       constant Args &a [[buffer(0)]], uint2 t [[thread_position_in_grid]]) {\n"
++            "    uint2 p = t * 2u;\n"
+             "    if (p.x >= a.w || p.y >= a.h) return;\n"
+-            "    float4 c = src.read(p);\n"
+-            "    dst.write(float4(cas_sample(src, p, a), c.a), p);\n"
++            "    Quad o = cas_quad(src, p, a);\n"
++            "    bool x = p.x + 1u < a.w, y = p.y + 1u < a.h;\n"
++            "    dst.write(o.c[0], p);\n"
++            "    if (x) dst.write(o.c[1], p + uint2(1, 0));\n"
++            "    if (y) dst.write(o.c[2], p + uint2(0, 1));\n"
++            "    if (x && y) dst.write(o.c[3], p + 1u);\n"
+             "}\n"
+             "kernel void mfx_finish_rgb9e5(texture2d<float, access::read> src [[texture(0)]],\n"
+             "                              texture2d<uint, access::write> dst [[texture(1)]],\n"
+-            "                              constant Args &a [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {\n"
++            "                              constant Args &a [[buffer(0)]], uint2 t [[thread_position_in_grid]]) {\n"
++            "    uint2 p = t * 2u;\n"
+             "    if (p.x >= a.w || p.y >= a.h) return;\n"
+-            "    dst.write(uint4(pack_rgb9e5(cas_sample(src, p, a)), 0u, 0u, 0u), p);\n"
++            "    Quad o = cas_quad(src, p, a);\n"
++            "    bool x = p.x + 1u < a.w, y = p.y + 1u < a.h;\n"
++            "    dst.write(uint4(pack_rgb9e5(o.c[0].rgb), 0u, 0u, 0u), p);\n"
++            "    if (x) dst.write(uint4(pack_rgb9e5(o.c[1].rgb), 0u, 0u, 0u), p + uint2(1, 0));\n"
++            "    if (y) dst.write(uint4(pack_rgb9e5(o.c[2].rgb), 0u, 0u, 0u), p + uint2(0, 1));\n"
++            "    if (x && y) dst.write(uint4(pack_rgb9e5(o.c[3].rgb), 0u, 0u, 0u), p + 1u);\n"
+             "}\n"
+             "kernel void mfx_copy_exposure(texture2d<float, access::read> src [[texture(0)]],\n"
+             "                              texture2d<half, access::write> dst [[texture(1)]],\n"
+@@ -7210,7 +7240,7 @@
+                                 [compute setTexture:out_tex atIndex:0];
+                                 [compute setTexture:dst_tex atIndex:1];
+                                 [compute setBytes:&fa length:sizeof(fa) atIndex:0];
+-                                [compute dispatchThreadgroups:MTLSizeMake((out_w + 7) / 8, (out_h + 7) / 8, 1)
++                                [compute dispatchThreadgroups:mfx_finish_groups(out_w, out_h)
+                                         threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                                 [compute memoryBarrierWithScope:MTLBarrierScopeTextures];
+                                 compute_dirty = 0;
+@@ -7392,7 +7422,7 @@
+                                 [compute setTexture:out_tex atIndex:0];
+                                 [compute setTexture:dst_tex atIndex:1];
+                                 [compute setBytes:&fa length:sizeof(fa) atIndex:0];
+-                                [compute dispatchThreadgroups:MTLSizeMake((out_w + 7) / 8, (out_h + 7) / 8, 1)
++                                [compute dispatchThreadgroups:mfx_finish_groups(out_w, out_h)
+                                         threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                                 [compute memoryBarrierWithScope:MTLBarrierScopeTextures];
+                                 compute_dirty = 0;
+diff --color -ruN a/tools/macos/tests/mfx-finish-reference.h b/tools/macos/tests/mfx-finish-reference.h
+--- a/tools/macos/tests/mfx-finish-reference.h	1970-01-01 01:00:00
++++ b/tools/macos/tests/mfx-finish-reference.h
+@@ -0,0 +1,72 @@
++// The finish kernels as they were with one pixel a thread; mfx-finish.sh compares the bridge with them.
++static id<MTLComputePipelineState> old_pipeline(int idx)
++{
++    static id<MTLComputePipelineState> pipelines[3];
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
++        NSString *source = @"#include <metal_stdlib>\nusing namespace metal;\n"
++            "struct Args { uint w; uint h; float sharpness; float pad; };\n"
++            "static inline uint pack_rgb9e5(float3 v) {\n"
++            "    float3 c = clamp(select(float3(0.0f), v, isfinite(v)), float3(0.0f), float3(65408.0f));\n"
++            "    float max_c = max(c.r, max(c.g, c.b));\n"
++            "    int exp_shared = max(-16, (max_c > 0.0f) ? int(floor(log2(max_c))) : -16) + 16;\n"
++            "    float denom = exp2(float(exp_shared - 24));\n"
++            "    int max_m = int(floor(max_c / denom + 0.5f));\n"
++            "    if (max_m == 512) { denom *= 2.0f; exp_shared += 1; }\n"
++            "    uint r = min(511u, uint(floor(c.r / denom + 0.5f)));\n"
++            "    uint g = min(511u, uint(floor(c.g / denom + 0.5f)));\n"
++            "    uint b = min(511u, uint(floor(c.b / denom + 0.5f)));\n"
++            "    return r | (g << 9u) | (b << 18u) | (uint(clamp(exp_shared, 0, 31)) << 27u);\n"
++            "}\n"
++            "static inline float luma(float3 v) { return dot(max(v, 0.0f), float3(0.2126f, 0.7152f, 0.0722f)); }\n"
++            "static inline float3 to_perceptual(float3 v) { float3 c = max(select(float3(0.0f), v, isfinite(v)), 0.0f); return c / (1.0f + luma(c)); }\n"
++            "static inline float3 from_perceptual(float3 v) { return v / max(1.0f - luma(v), 1e-4f); }\n"
++            "static inline float3 cas_sample(texture2d<float, access::read> src, uint2 p, Args a) {\n"
++            "    float3 c = src.read(p).rgb;\n"
++            "    if (a.sharpness <= 0.001f) return c;\n"
++            "    uint2 hi = uint2(a.w - 1u, a.h - 1u);\n"
++            "    float3 tc = to_perceptual(c);\n"
++            "    float3 tn = to_perceptual(src.read(uint2(p.x, p.y > 0u ? p.y - 1u : 0u)).rgb);\n"
++            "    float3 ts = to_perceptual(src.read(uint2(p.x, min(p.y + 1u, hi.y))).rgb);\n"
++            "    float3 tw = to_perceptual(src.read(uint2(p.x > 0u ? p.x - 1u : 0u, p.y)).rgb);\n"
++            "    float3 te = to_perceptual(src.read(uint2(min(p.x + 1u, hi.x), p.y)).rgb);\n"
++            "    float3 mn = min(tc, min(min(tn, ts), min(tw, te)));\n"
++            "    float3 mx = max(tc, max(max(tn, ts), max(tw, te)));\n"
++            "    float3 amp = sqrt(clamp(min(mn, 1.0f - mx) / max(mx, 1e-5f), 0.0f, 1.0f));\n"
++            "    float3 wt = amp * (-0.125f * clamp(a.sharpness, 0.0f, 1.0f));\n"
++            "    float3 out_t = clamp((tc + (tn + ts + tw + te) * wt) / (1.0f + 4.0f * wt), mn, mx);\n"
++            "    return max(from_perceptual(out_t), 0.0f);\n"
++            "}\n"
++            "kernel void mfx_finish(texture2d<float, access::read> src [[texture(0)]],\n"
++            "                       texture2d<float, access::write> dst [[texture(1)]],\n"
++            "                       constant Args &a [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {\n"
++            "    if (p.x >= a.w || p.y >= a.h) return;\n"
++            "    float4 c = src.read(p);\n"
++            "    dst.write(float4(cas_sample(src, p, a), c.a), p);\n"
++            "}\n"
++            "kernel void mfx_finish_rgb9e5(texture2d<float, access::read> src [[texture(0)]],\n"
++            "                              texture2d<uint, access::write> dst [[texture(1)]],\n"
++            "                              constant Args &a [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {\n"
++            "    if (p.x >= a.w || p.y >= a.h) return;\n"
++            "    dst.write(uint4(pack_rgb9e5(cas_sample(src, p, a)), 0u, 0u, 0u), p);\n"
++            "}\n"
++            "kernel void mfx_copy_exposure(texture2d<float, access::read> src [[texture(0)]],\n"
++            "                              texture2d<half, access::write> dst [[texture(1)]],\n"
++            "                              uint2 p [[thread_position_in_grid]]) {\n"
++            "    if (p.x != 0u || p.y != 0u) return;\n"
++            "    float e = src.read(uint2(0u, 0u)).r;\n"
++            "    if (!isfinite(e) || e <= 0.0f) e = 1.0f;\n"
++            "    dst.write(half4(half(clamp(e, 1e-4f, 65504.0f)), 0.0h, 0.0h, 1.0h), uint2(0u, 0u));\n"
++            "}\n";
++        NSError *error = nil;
++        id<MTLLibrary> lib = [device newLibraryWithSource:source options:nil error:&error];
++        NSString *names[3] = { @"mfx_finish", @"mfx_finish_rgb9e5", @"mfx_copy_exposure" };
++        for (int i = 0; i < 3; i++) {
++            id<MTLFunction> f = [lib newFunctionWithName:names[i]];
++            if (f) pipelines[i] = [device newComputePipelineStateWithFunction:f error:&error];
++            if (!pipelines[i]) fprintf(stderr, "winmac_metal: mfx finish (%s): %s\n",
++                names[i].UTF8String, error.localizedDescription.UTF8String ?: "?");
++        }
++    });
++    return (idx >= 0 && idx < 3) ? pipelines[idx] : nil;
++}
+diff --color -ruN a/tools/macos/tests/mfx-finish.sh b/tools/macos/tests/mfx-finish.sh
+--- a/tools/macos/tests/mfx-finish.sh	1970-01-01 01:00:00
++++ b/tools/macos/tests/mfx-finish.sh
+@@ -0,0 +1,118 @@
++#!/bin/sh
++# mfx_finish and mfx_finish_rgb9e5 (tools/macos/metal-bridge.sh) make 2x2 pixels a thread. Compares every output bit with
++# the kernels that made one (mfx-finish-reference.h): mfx-finish.sh [time]. `time` also prints GPU times.
++set -eu
++ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
++TMP=$(mktemp -d "${TMPDIR:-/tmp}/mfx-finish.XXXXXX")
++trap 'rm -rf "$TMP"' EXIT
++take() { sed -n '/^static id<MTLComputePipelineState> mfx_finish_pipeline(/,/^}/p' "$1"; }
++{ sed -n '/^static inline MTLSize mfx_finish_groups(/p' "$ROOT/tools/macos/metal-bridge.sh"
++  take "$ROOT/tools/macos/metal-bridge.sh" | sed 's/mfx_finish_pipeline(/new_pipeline(/'; } > "$TMP/new.h"
++# Every dispatch of the finish passes must use the smaller grid.
++for f in tools/macos/metal-bridge.sh tools/metal/bridge/mtl4-cmd-submit.h; do
++    a=$(grep -c 'mfx_finish_pipeline(dst_rgb9e5 ? 1 : 0)' "$ROOT/$f"); b=$(grep -c 'mfx_finish_groups(out_w, out_h)' "$ROOT/$f")
++    [ "$a" = "$b" ] || { echo "$f: $a finish passes, $b dispatches" >&2; exit 1; }
++done
++cat > "$TMP/test.m" <<'OBJC'
++#import <Foundation/Foundation.h>
++#import <Metal/Metal.h>
++static id<MTLDevice> device;
++struct mfx_finish_args { uint32_t w, h; float sharpness, pad; };
++#include "mfx-finish-reference.h"
++#include "new.h"
++static id<MTLCommandQueue> q;
++static id<MTLTexture> tex(MTLPixelFormat f, NSUInteger w, NSUInteger h)
++{
++    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f width:w height:h mipmapped:NO];
++    d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; d.storageMode = MTLStorageModePrivate;
++    return [device newTextureWithDescriptor:d];
++}
++static uint32_t seed = 1;
++static uint32_t rnd(void) { seed ^= seed << 13; seed ^= seed >> 17; return seed ^= seed << 5; }
++// kind 0: smooth HDR with edges; 1: random finite halves, both signs; 2: every finite half in turn; 3: black; 4: any bits
++static void fill(id<MTLTexture> t, int kind)
++{
++    NSUInteger w = t.width, h = t.height;
++    id<MTLBuffer> b = [device newBufferWithLength:w * h * 8 options:MTLResourceStorageModeShared];
++    uint16_t *p = b.contents;
++    for (NSUInteger i = 0; i < w * h; i++) for (int c = 0; c < 4; c++) {
++        uint16_t v = 0;
++        if (kind == 0) { NSUInteger x = i % w, y = i / w;
++            __fp16 f = (0.5f + 0.5f * sinf(x * 0.03f + c) * cosf(y * 0.02f)) * (((x / 37 + y / 23) & 1) ? 6.0f : 0.2f) + (rnd() & 255) / 2048.0f; memcpy(&v, &f, 2); }
++        else if (kind == 1) { do v = (uint16_t)rnd(); while ((v & 0x7c00) == 0x7c00); }
++        else if (kind == 2) { v = (uint16_t)(i * (c == 0 ? 1 : c == 1 ? 3 : 7)); if ((v & 0x7c00) == 0x7c00) v = 0x3c00; }
++        else if (kind == 4) v = (uint16_t)rnd();
++        p[i * 4 + c] = v;
++    }
++    id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLBlitCommandEncoder> e = [cb blitCommandEncoder];
++    [e copyFromBuffer:b sourceOffset:0 sourceBytesPerRow:w * 8 sourceBytesPerImage:w * h * 8 sourceSize:MTLSizeMake(w, h, 1)
++            toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
++    [e endEncoding]; [cb commit]; [cb waitUntilCompleted];
++}
++static double run(int is_new, int packs, id<MTLTexture> s, id<MTLTexture> d, float sharp, int times)
++{
++    NSUInteger w = s.width, h = s.height;
++    struct mfx_finish_args a = { (uint32_t)w, (uint32_t)h, sharp, 0 };
++    id<MTLComputePipelineState> p = is_new ? new_pipeline(packs) : old_pipeline(packs);
++    if (!p) { fprintf(stderr, "no pipeline\n"); exit(1); }
++    id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
++    [e setComputePipelineState:p]; [e setTexture:s atIndex:0]; [e setTexture:d atIndex:1]; [e setBytes:&a length:sizeof a atIndex:0];
++    for (int i = 0; i < times; i++) {
++        [e dispatchThreadgroups:is_new ? mfx_finish_groups(w, h) : MTLSizeMake((w + 7) / 8, (h + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
++        [e memoryBarrierWithScope:MTLBarrierScopeTextures];
++    }
++    [e endEncoding]; [cb commit]; [cb waitUntilCompleted];
++    if (cb.status != MTLCommandBufferStatusCompleted) { fprintf(stderr, "GPU error\n"); exit(1); }
++    return (cb.GPUEndTime - cb.GPUStartTime) * 1e3 / times;
++}
++static NSData *read_back(id<MTLTexture> t, int bytes)
++{
++    NSUInteger n = t.width * t.height * bytes;
++    id<MTLBuffer> b = [device newBufferWithLength:n options:MTLResourceStorageModeShared];
++    id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLBlitCommandEncoder> e = [cb blitCommandEncoder];
++    [e copyFromTexture:t sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(t.width, t.height, 1)
++              toBuffer:b destinationOffset:0 destinationBytesPerRow:t.width * bytes destinationBytesPerImage:n];
++    [e endEncoding]; [cb commit]; [cb waitUntilCompleted];
++    return [NSData dataWithBytes:b.contents length:n];
++}
++static int cmp(const void *a, const void *b) { double x = *(double *)a, y = *(double *)b; return (x > y) - (x < y); }
++int main(int argc, char **argv) { @autoreleasepool {
++    device = MTLCreateSystemDefaultDevice(); q = [device newCommandQueue];
++    const NSUInteger sizes[][2] = { {1920, 1080}, {1280, 720}, {333, 217}, {1, 1}, {2, 1}, {1, 5}, {17, 16} };
++    const float sharps[] = { 0, 0.001f, 0.2f, 0.5f, 1 };
++    int bad = 0, checks = 0;
++    for (int k = 0; k < 7; k++) for (int packs = 0; packs < 2; packs++) {
++        id<MTLTexture> s = tex(MTLPixelFormatRGBA16Float, sizes[k][0], sizes[k][1]), d[2];
++        for (int i = 0; i < 2; i++) d[i] = tex(packs ? MTLPixelFormatR32Uint : MTLPixelFormatRGBA16Float, sizes[k][0], sizes[k][1]);
++        for (int kind = 0; kind < 5; kind++) @autoreleasepool {
++            fill(s, kind);
++            for (int j = 0; j < 5; j++) @autoreleasepool {
++                NSData *r[2];
++                for (int i = 0; i < 2; i++) { run(i, packs, s, d[i], sharps[j], 1); r[i] = read_back(d[i], packs ? 4 : 8); }
++                checks++;
++                if ([r[0] isEqual:r[1]]) continue;
++                NSUInteger n = 0, px = sizes[k][0] * sizes[k][1], b = packs ? 4 : 8, first = 0;
++                for (NSUInteger i = 0; i < px; i++) if (memcmp((char *)r[0].bytes + i * b, (char *)r[1].bytes + i * b, b)) { if (!n) first = i; n++; }
++                printf("DIFF %lux%lu packs=%d kind=%d sharp=%.3f: %lu pixels", sizes[k][0], sizes[k][1], packs, kind, sharps[j], n);
++                printf(" first %llx %llx\n", packs ? *(uint32_t *)((char *)r[0].bytes + first * b) : *(uint64_t *)((char *)r[0].bytes + first * b),
++                       packs ? *(uint32_t *)((char *)r[1].bytes + first * b) : *(uint64_t *)((char *)r[1].bytes + first * b));
++                bad++;
++            }
++        }
++    }
++    printf("%s: %d comparisons, %d differ\n", device.name.UTF8String, checks, bad);
++    if (argc > 1) for (int packs = 0; packs < 2; packs++) for (int j = 0; j < 2; j++) {
++        float sharp = j ? 0.5f : 0;
++        id<MTLTexture> s = tex(MTLPixelFormatRGBA16Float, 1920, 1080), d = tex(packs ? MTLPixelFormatR32Uint : MTLPixelFormatRGBA16Float, 1920, 1080);
++        fill(s, 0);
++        enum { N = 60 }; double t[2][N];
++        for (int i = -5; i < N; i++) for (int o = 0; o < 2; o++) @autoreleasepool { int v = (i & 1) ^ o; double m = run(v, packs, s, d, sharp, 20); if (i >= 0) t[v][i] = m; }
++        for (int v = 0; v < 2; v++) qsort(t[v], N, sizeof(double), cmp);
++        printf("1920x1080 %s sharpness %.1f: median ms %.4f -> %.4f (%.1f%%), p95 %.4f -> %.4f\n", packs ? "rgb9e5 " : "rgba16f", sharp,
++               t[0][N / 2], t[1][N / 2], 100 * (t[1][N / 2] / t[0][N / 2] - 1), t[0][N * 95 / 100], t[1][N * 95 / 100]);
++    }
++    return bad != 0;
++} }
++OBJC
++clang -O2 -fobjc-arc -framework Foundation -framework Metal -I"$TMP" -I"$ROOT/tools/macos/tests" "$TMP/test.m" -o "$TMP/test"
++"$TMP/test" "$@"
+diff --color -ruN a/tools/metal/bridge/mtl4-cmd-submit.h b/tools/metal/bridge/mtl4-cmd-submit.h
+--- a/tools/metal/bridge/mtl4-cmd-submit.h
++++ b/tools/metal/bridge/mtl4-cmd-submit.h
+@@ -2847,7 +2847,7 @@
+                                         [at_c setTexture:out_tex.gpuResourceID atIndex:0];
+                                         [at_c setTexture:dst_tex.gpuResourceID atIndex:1];
+                                         [at_c setAddress:M4_TLAB(&fa, sizeof(fa)) atIndex:0];
+-                                        [ce4 dispatchThreadgroups:MTLSizeMake((out_w + 7) / 8, (out_h + 7) / 8, 1)
++                                        [ce4 dispatchThreadgroups:mfx_finish_groups(out_w, out_h)
+                                             threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                                         [ce4 barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
+                                                      visibilityOptions:MTL4VisibilityOptionDevice];
+@@ -3022,7 +3022,7 @@
+                                         [at_c setTexture:dst_tex.gpuResourceID atIndex:1];
+                                         if (rim_tex) [at_c setTexture:rim_tex.gpuResourceID atIndex:2];
+                                         [at_c setAddress:M4_TLAB(&fa, sizeof(fa)) atIndex:0];
+-                                        [ce4 dispatchThreadgroups:MTLSizeMake((out_w + 7) / 8, (out_h + 7) / 8, 1)
++                                        [ce4 dispatchThreadgroups:rim_tex ? MTLSizeMake((out_w + 7) / 8, (out_h + 7) / 8, 1) : mfx_finish_groups(out_w, out_h)
+                                             threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                                         [ce4 barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
+                                                      visibilityOptions:MTL4VisibilityOptionDevice];
+@@ -3197,7 +3197,7 @@
+                                     [at_c setTexture:out_tex.gpuResourceID atIndex:0];
+                                     [at_c setTexture:dst_tex.gpuResourceID atIndex:1];
+                                     [at_c setAddress:M4_TLAB(&fa, sizeof(fa)) atIndex:0];
+-                                    [ce4 dispatchThreadgroups:MTLSizeMake((out_w + 7) / 8, (out_h + 7) / 8, 1)
++                                    [ce4 dispatchThreadgroups:mfx_finish_groups(out_w, out_h)
+                                         threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                                     [ce4 barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
+                                                  visibilityOptions:MTL4VisibilityOptionDevice];
+@@ -3350,7 +3350,7 @@
+                                         [at_c setTexture:out_tex.gpuResourceID atIndex:0];
+                                         [at_c setTexture:dst_tex.gpuResourceID atIndex:1];
+                                         [at_c setAddress:M4_TLAB(&fa, sizeof(fa)) atIndex:0];
+-                                        [ce4 dispatchThreadgroups:MTLSizeMake((out_w + 7) / 8, (out_h + 7) / 8, 1)
++                                        [ce4 dispatchThreadgroups:mfx_finish_groups(out_w, out_h)
+                                             threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                                         [ce4 barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
+                                                      visibilityOptions:MTL4VisibilityOptionDevice];
+@@ -3414,7 +3414,7 @@
+                                     [at_c setTexture:out_tex.gpuResourceID atIndex:0];
+                                     [at_c setTexture:dst_tex.gpuResourceID atIndex:1];
+                                     [at_c setAddress:M4_TLAB(&fa, sizeof(fa)) atIndex:0];
+-                                    [ce4 dispatchThreadgroups:MTLSizeMake((out_w + 7) / 8, (out_h + 7) / 8, 1)
++                                    [ce4 dispatchThreadgroups:mfx_finish_groups(out_w, out_h)
+                                         threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                                     [ce4 barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
+                                                  visibilityOptions:MTL4VisibilityOptionDevice];

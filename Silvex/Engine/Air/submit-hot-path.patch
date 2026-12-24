@@ -1,0 +1,191 @@
+--- a/tools/metal/bridge/mtl4-cmd-submit.h
++++ b/tools/metal/bridge/mtl4-cmd-submit.h
+@@ -181,6 +181,28 @@
+         unsigned index = reason ? reason + 1 : vertical;
+         atomic_fetch_add(&shadowCounts[index], 1);
+     } copy]];
++    return 1;
++}
++
++// A buffer's GPU address and length never change, and every handle in a stream stays alive until the stream is
++// encoded. One submission therefore asks Metal once per buffer (again when two buffers share a slot).
++enum { M4_BUF_REFS = 64 };
++struct m4_buf_ref { u64 handle, gpu, len; };
++static inline const struct m4_buf_ref *m4_buf_ref(struct m4_buf_ref *refs, u64 handle)
++{
++    struct m4_buf_ref *r = &refs[(handle * 0x9e3779b97f4a7c15ull) >> 58];
++    if (r->handle != handle) {
++        __unsafe_unretained id<MTLBuffer> b = OBJ(handle);
++        *r = (struct m4_buf_ref){ handle, b.gpuAddress, b.length };
++    }
++    return r;
++}
++
++// Whether command operands `b` repeat `a` (NULL: none yet). The first word is the count.
++static inline int m4_same_words(const u64 *a, const u64 *b, u64 n)
++{
++    if (!a || a[0] != b[0]) return 0;
++    for (u64 i = 1; i < n; i++) if (a[i] != b[i]) return 0;
+     return 1;
+ }
+
+@@ -206,6 +228,7 @@
+         id<MTL4ArgumentTable> at_r1 = (id<MTL4ArgumentTable>)mtl4_at_r[1];
+         id<MTL4ArgumentTable> at_r2 = (id<MTL4ArgumentTable>)mtl4_at_r[2];
+         id<MTL4ArgumentTable> at_r3 = (id<MTL4ArgumentTable>)mtl4_at_r[3];
++        __unsafe_unretained id<MTL4ArgumentTable> const at_r_all[4] = { at_r0, at_r1, at_r2, at_r3 };
+         id<MTL4ArgumentTable> at_clear = (id<MTL4ArgumentTable>)mtl4_at_clear;
+
+         const int profile_cpu = ct_on();
+@@ -454,6 +477,8 @@
+         u64 cur_vp_n = 0;
+         MTLScissorRect cur_scs[16];
+         u64 cur_sc_n = 0;
++        const u64 *set_vps = NULL, *set_scs = NULL; // the commands the open encoder's viewports and scissors are from
++        struct m4_buf_ref buf_refs[M4_BUF_REFS] = {{0}};
+         u64 pass_w = 0, pass_h = 0, fp_rp = 0;
+         MTL4RenderPassDescriptor *fg_pass_desc = nil;
+         NSUInteger fg_pass_w = 0, fg_pass_h = 0, fg_pass_arr = 1;
+@@ -485,6 +510,7 @@
+     memset(at_r_bound, 0, sizeof(at_r_bound)); memset(vertex_slots, 0, sizeof(vertex_slots)); \
+     has_info = false; \
+     cur_has_raster = 0; cur_has_blend = 0; cur_has_sref = 0; cur_vp_n = 0; cur_sc_n = 0; \
++    set_vps = NULL; set_scs = NULL; \
+     fg_pipe_writes = 0; fg_pipe_rev_z = -1; \
+ } while (0)
+ #define M4_BLIT_RESET() do { \
+@@ -763,11 +789,11 @@
+                     cur_cpipe = o[0];
+                 }
+                 if (o[1] && cur_ch0 != o[1]) {
+-                    [at_c setAddress:((id<MTLBuffer>)OBJ(o[1])).gpuAddress atIndex:0];
++                    [at_c setAddress:m4_buf_ref(buf_refs, o[1])->gpu atIndex:0];
+                     cur_ch0 = o[1];
+                 }
+                 if (o[2] && cur_ch1 != o[2]) {
+-                    [at_c setAddress:((id<MTLBuffer>)OBJ(o[2])).gpuAddress atIndex:1];
++                    [at_c setAddress:m4_buf_ref(buf_refs, o[2])->gpu atIndex:1];
+                     cur_ch1 = o[2];
+                 }
+                 const void *cbytes = (const void *)(uintptr_t)o[3];
+@@ -1211,11 +1237,11 @@
+                         cur_cpipe = o[8];
+                     }
+                     if (o[9] && cur_ch0 != o[9]) {
+-                        [at_c setAddress:((id<MTLBuffer>)OBJ(o[9])).gpuAddress atIndex:0];
++                        [at_c setAddress:m4_buf_ref(buf_refs, o[9])->gpu atIndex:0];
+                         cur_ch0 = o[9];
+                     }
+                     if (o[10] && cur_ch1 != o[10]) {
+-                        [at_c setAddress:((id<MTLBuffer>)OBJ(o[10])).gpuAddress atIndex:1];
++                        [at_c setAddress:m4_buf_ref(buf_refs, o[10])->gpu atIndex:1];
+                         cur_ch1 = o[10];
+                     }
+                     const void *ibytes = (const void *)(uintptr_t)o[11];
+@@ -1286,14 +1312,14 @@
+                     if (o[0] == 0 || (o[0] == 1 && rect_expanded_next)) {
+                         [r4 drawPrimitives:(MTLPrimitiveType)o[8] indirectBuffer:(sgpu + rec)];
+                     } else if (o[0] == 1) {
+-                        __unsafe_unretained id<MTLBuffer> ib = OBJ(o[10]);
++                        const struct m4_buf_ref *ib = m4_buf_ref(buf_refs, o[10]);
+                         int is_u32 = o[9] != 0;
+                         u64 ib_align = is_u32 ? 3ull : 1ull;
+-                        u64 ib_len = (ib && o[11] < ib.length) ? ((ib.length - o[11]) & ~ib_align) : 0;
++                        u64 ib_len = o[11] < ib->len ? ((ib->len - o[11]) & ~ib_align) : 0;
+                         if (ib_len) {
+                             [r4 drawIndexedPrimitives:(MTLPrimitiveType)o[8]
+                                             indexType:is_u32 ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16
+-                                          indexBuffer:(ib.gpuAddress + o[11])
++                                          indexBuffer:(ib->gpu + o[11])
+                                     indexBufferLength:(NSUInteger)ib_len
+                                        indirectBuffer:(sgpu + rec)];
+                         }
+@@ -1703,17 +1729,22 @@
+             case K_RASTER:
+                 if (len != 8 || !r4) { ok = 0; break; }
+                 if (!cur_has_raster || memcmp(cur_raster, o, sizeof(cur_raster)) != 0) {
++                    // Only what differs from the encoder's state; all of it when nothing is set yet.
++                    const int all = !cur_has_raster;
++                    if (all || cur_raster[0] != o[0]) [r4 setCullMode:(MTLCullMode)o[0]];
++                    if (all || cur_raster[1] != o[1]) [r4 setFrontFacingWinding:(MTLWinding)o[1]];
++                    if (all || cur_raster[2] != o[2]) [r4 setTriangleFillMode:(MTLTriangleFillMode)o[2]];
++                    if (all || memcmp(cur_raster + 3, o + 3, 3 * sizeof(u64)) != 0)
++                        [r4 setDepthBias:as_float(o[3]) slopeScale:as_float(o[4]) clamp:as_float(o[5])];
++                    if (all || cur_raster[6] != o[6]) [r4 setDepthClipMode:(MTLDepthClipMode)o[6]];
+                     memcpy(cur_raster, o, sizeof(cur_raster));
+                     cur_has_raster = 1;
+-                    [r4 setCullMode:(MTLCullMode)o[0]];
+-                    [r4 setFrontFacingWinding:(MTLWinding)o[1]];
+-                    [r4 setTriangleFillMode:(MTLTriangleFillMode)o[2]];
+-                    [r4 setDepthBias:as_float(o[3]) slopeScale:as_float(o[4]) clamp:as_float(o[5])];
+-                    [r4 setDepthClipMode:(MTLDepthClipMode)o[6]];
+                 }
+                 break;
+             case K_VIEWPORTS: {
+                 if (len < 2 || !r4 || len != 2 + 3 * o[0] || o[0] > 16) { ok = 0; break; }
++                if (m4_same_words(set_vps, o, len - 1)) break;
++                set_vps = o;
+                 for (u64 i = 0; i < o[0]; i++) {
+                     const u64 *x = o + 1 + 3 * i;
+                     cur_vps[i] = (MTLViewport){
+@@ -1728,6 +1759,8 @@
+             }
+             case K_SCISSORS: {
+                 if (len < 2 || !r4 || len != 2 + 2 * o[0] || o[0] > 16) { ok = 0; break; }
++                if (m4_same_words(set_scs, o, len - 1)) break;
++                set_scs = o;
+                 for (u64 i = 0; i < o[0]; i++) {
+                     const u64 *x = o + 1 + 2 * i;
+                     NSUInteger sx = (NSUInteger)(x[0] & 0xffffffff), sy = (NSUInteger)(x[0] >> 32);
+@@ -1766,7 +1799,7 @@
+                     && (!o[3] || cur_rh[stage][0] == o[3])
+                     && (!o[4] || cur_rh[stage][1] == o[4])
+                     && same_args(render_args[stage], bytes, o[2], 256)) break;
+-                id<MTL4ArgumentTable> tbl = (id<MTL4ArgumentTable>)mtl4_at_r[stage];
++                __unsafe_unretained id<MTL4ArgumentTable> tbl = at_r_all[stage];
+                 if (!at_r_bound[stage]) {
+                     static const MTLRenderStages st_map[4] = {
+                         MTLRenderStageVertex, MTLRenderStageFragment,
+@@ -1776,11 +1809,11 @@
+                     at_r_bound[stage] = 1;
+                 }
+                 if (o[3] && cur_rh[stage][0] != o[3]) {
+-                    [tbl setAddress:((id<MTLBuffer>)OBJ(o[3])).gpuAddress atIndex:0];
++                    [tbl setAddress:m4_buf_ref(buf_refs, o[3])->gpu atIndex:0];
+                     cur_rh[stage][0] = o[3];
+                 }
+                 if (o[4] && cur_rh[stage][1] != o[4]) {
+-                    [tbl setAddress:((id<MTLBuffer>)OBJ(o[4])).gpuAddress atIndex:1];
++                    [tbl setAddress:m4_buf_ref(buf_refs, o[4])->gpu atIndex:1];
+                     cur_rh[stage][1] = o[4];
+                 }
+                 uint64_t addr = M4_TLAB(bytes, o[2]);
+@@ -1803,8 +1836,7 @@
+                         vertex_slots[b[0]] = b;
+                         if (prev && prev[1] == b[1] && prev[2] == b[2] && prev[3] == b[3]) continue;
+                     }
+-                    __unsafe_unretained id<MTLBuffer> vb = b[1] ? OBJ(b[1]) : nil;
+-                    [at_r0 setAddress:(vb ? (vb.gpuAddress + b[2]) : 0ull)
++                    [at_r0 setAddress:(b[1] ? (m4_buf_ref(buf_refs, b[1])->gpu + b[2]) : 0ull)
+                       attributeStride:(NSUInteger)b[3]
+                               atIndex:(NSUInteger)(6 + b[0])];
+                 }
+@@ -1834,15 +1866,15 @@
+                 if (cur_trail) cur_trail->draws++;
+                 render_dirty = 1; r_draws++;
+                 FP_COUNT(fp_rp); FP_ADD(fp_rp, o[5]);
+-                __unsafe_unretained id<MTLBuffer> ib = OBJ(o[3]);
++                const struct m4_buf_ref *ib = m4_buf_ref(buf_refs, o[3]);
+                 int is_u32 = o[2] != 0;
+                 u64 ib_align = is_u32 ? 3ull : 1ull;
+-                u64 ib_len = (ib && o[4] < ib.length) ? ((ib.length - o[4]) & ~ib_align) : 0;
++                u64 ib_len = o[4] < ib->len ? ((ib->len - o[4]) & ~ib_align) : 0;
+                 if (ib_len) {
+                     [r4 drawIndexedPrimitives:(MTLPrimitiveType)o[0]
+                                    indexCount:(NSUInteger)o[1]
+                                     indexType:is_u32 ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16
+-                                  indexBuffer:(ib.gpuAddress + o[4])
++                                  indexBuffer:(ib->gpu + o[4])
+                             indexBufferLength:(NSUInteger)ib_len
+                                 instanceCount:(NSUInteger)o[5]
+                                    baseVertex:(NSInteger)o[6]

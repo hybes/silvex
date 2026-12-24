@@ -62,21 +62,67 @@ extension Checks {
             let sent = try Job.make(store.library,check:false,bundle:kit).environment
             precondition(sent == (engine == newer ? before.merging(fast) { $1 } : before),engine.lastPathComponent)
         }
+        // Existing libraries retain the keyboard prompts. A fixed style only
+        // changes the artwork, even with the original buttons rearranged.
+        var custom = store.library
+        let standard = try Job.make(custom,check:false,bundle:kit).environment
+        precondition(standard["WINMAC_PROMPTS"] == nil && standard["SILVEX_RAY_TRACING"] == nil)
+        custom.input.buttons = "BAXYLR"
+        custom.graphics.rayTracing = true
+        precondition(custom.graphics.custom && custom.graphics.lighter.rayTracing == nil)
+        for style in ButtonPrompts.allCases {
+            custom.input.prompts = style
+            let again = try reopen(custom,on:air)
+            let env = try Job.make(again,check:false,bundle:kit).process().environment!
+            precondition(env["WINMAC_PROMPTS"] == style.rawValue && env["SILVEX_BUTTONS"] == "BAXYLR")
+            precondition(env["WINMAC_DUALSENSE"] == nil && env["WINMAC_HOST_PADS"] == "1")
+            precondition(env["SILVEX_RAY_TRACING"] == (Graphics.supportsRayTracing ? "1" : nil))
+        }
+        custom.input.enabled = false
+        let disabled = try Job.make(custom,check:false,bundle:kit).environment
+        precondition(disabled["WINMAC_PROMPTS"] == nil && disabled["WINMAC_HOST_PADS"] == "0")
+        custom.input.enabled = true
+        custom.engine = older.path
+        let legacy = try Job.make(custom,check:false,bundle:kit).environment
+        precondition(legacy["WINMAC_PROMPTS"] == nil && legacy["SILVEX_RAY_TRACING"] == nil)
+        print("PASS · Button prompts, mappings and ray-traced lighting on supported engines")
         // The barrier was measured with one packaged engine. A manual Fast selection
         // still uses the engine's original dispatch path, as do unknown versions.
         let barrier = "WINMAC_MTL4_CLAMP_BARRIER"
-        for version in ["1.3-6","1.3-1","1.3-60",""] {
+        for version in ["1.3-6","1.3-1","1.3-60","1.3-6-air1",""] {
             _ = try write("WinMac-1.3/.silvex-prebuilt",Data((version+"\n").utf8))
             let automatic = try Job.make(store.library,check:false,bundle:kit)
             let enabled = version == "1.3-6" && Graphics.auto() == air && FrameMethod.own
             precondition(automatic.environment[barrier] == (enabled ? "1" : nil))
             precondition(automatic.process().environment?[barrier] == (enabled ? "1" : nil))
             precondition(automatic.environment["WINMAC_METAL_DIRECT_INDIRECT_COMPUTE"] == nil)
+            precondition(automatic.environment["BRIDGE_DIR"] == nil)
             var manual = store.library
             manual.graphics = air
             let explicit = try Job.make(manual,check:false,bundle:kit)
             precondition(explicit.environment[barrier] == nil && explicit.environment["SILVEX_FG_METHOD"] == "fast")
         }
+        // A partial update keeps the original bridge. Only the matching build on
+        // a tested Mac selects the new one, including for manual settings.
+        _ = try write("WinMac-1.3/.silvex-prebuilt",Data("1.3-6-air1\n".utf8))
+        let bridge = "WinMac-1.3/target/metal-air1/"
+        for part in ["x86_64-windows/winmac_metal.dll","x86_64-unix/winmac_metal.so",
+                     "arm64-unix/winmac_metal.dylib","gpu-family"] { _ = try write(bridge + part) }
+        let partial = try Job.make(store.library,check:false,bundle:kit)
+        precondition(partial.environment["BRIDGE_DIR"] == nil)
+        _ = try write(bridge + "x86_64-unix/winmac-msc-worker")
+        var tuned = store.library
+        tuned.graphics.scale = 50
+        let ready = try Job.make(tuned,check:false,bundle:kit)
+        let airHost = FrameMethod.own && Hardware.fanless && Hardware.memory == 24 && Hardware.chip == "Apple M5"
+        precondition(ready.process().environment?["BRIDGE_DIR"] == (airHost ? "metal-air1" : nil))
+        precondition(ready.environment[barrier] == (airHost ? "1" : nil))
+        for key in ["WINMAC_THREAD_ORDER","WINMAC_METAL_DISPLAY_SYNC"] {
+            precondition(ready.environment[key] == (airHost ? "1" : nil) && partial.environment[key] == nil)
+        }
+        _ = try write("WinMac-1.3/.silvex-prebuilt",Data("1.3-6\n".utf8))
+        let stock = try Job.make(tuned,check:false,bundle:kit)
+        precondition(stock.environment["BRIDGE_DIR"] == nil && stock.environment[barrier] == nil)
         // The next game has it from the start.
         try store.library.add(other)
         precondition(store.library.games.count == 2 && store.library.automatic && store.library.graphics == air)
@@ -150,6 +196,11 @@ extension Checks {
             precondition(linked.automatic && linked.graphics == smart && linked.current?.supportsTuning == !tuning.isEmpty)
             let sent = try Job.make(linked,check:false,bundle:kit).environment
             precondition(sent["SILVEX_FG_METHOD"] == nil)
+            var otherLauncher = linked
+            otherLauncher.input.prompts = .playstation
+            otherLauncher.graphics.rayTracing = true
+            let untouched = try Job.make(otherLauncher,check:false,bundle:kit).environment
+            precondition(untouched["WINMAC_PROMPTS"] == nil && untouched["SILVEX_RAY_TRACING"] == nil)
         }
         try linked.add(exe)
         precondition(linked.current?.linked == false && linked.automatic && linked.graphics == air)

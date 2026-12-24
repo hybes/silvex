@@ -569,6 +569,20 @@ Picture fixes
 Corrections de l’image
 तस्वीर के सुधार
 
+Ray-traced lighting
+光线追踪照明
+Освещение с трассировкой лучей
+إضاءة بتتبع الأشعة
+Éclairage par lancer de rayons
+रे ट्रेसिंग वाली रोशनी
+
+May lower the frame rate
+可能会降低帧率
+Может снизить частоту кадров
+قد ينخفض معدل الإطارات
+Peut réduire la fréquence d’images
+फ़्रेम रेट कम हो सकता है
+
 Steady edges
 稳定边缘
 Ровные края
@@ -1387,6 +1401,20 @@ Use controllers
 استخدام أيدي التحكم
 Utiliser les manettes
 कंट्रोलर इस्तेमाल करें
+
+Button prompts
+按键提示
+Подсказки кнопок
+تلميحات الأزرار
+Indications des touches
+बटन के संकेत
+
+Keyboard
+键盘
+Клавиатура
+لوحة المفاتيح
+Clavier
+कीबोर्ड
 
 Rumble
 震动

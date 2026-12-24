@@ -51,6 +51,14 @@ struct ControllerPanel: View {
             Group {
                 Heading("Input","gamecontroller.fill")
                 Row(title:"Use controllers") { Toggle(tr("Use controllers"),isOn:$store.library.input.enabled).toggleStyle(.switch) }
+                if store.modernEngine {
+                    Row(title:"Button prompts") {
+                        GlassPicker(Binding(get:{
+                            store.library.input.enabled ? store.library.input.prompts ?? .keyboard : .keyboard
+                        },set:{ store.library.input.prompts = $0 == .keyboard ? nil : $0 }),
+                        ButtonPrompts.allCases.map { ($0,$0.label) })
+                    }.disabled(!store.library.input.enabled)
+                }
                 if !store.modernEngine { Row(title:"Combine with the keyboard",detail:"Try this if the game ignores a connected controller") { Toggle(tr("Combine"),isOn:$store.library.input.unified).toggleStyle(.switch) } }
                 Row(title:"Rumble",detail:"Where the controller supports it") { Toggle(tr("Rumble"),isOn:$store.library.input.rumble).toggleStyle(.switch) }.disabled(!store.library.input.enabled)
                 Heading("Sticks","l.joystick.fill")
