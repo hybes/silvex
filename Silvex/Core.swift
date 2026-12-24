@@ -264,7 +264,16 @@ struct Job {
         // Older engines have their own pacing rules. Zero keeps their Auto mode.
         let modern = fm.fileExists(atPath:root.appendingPathComponent(".silvex-next").path)
         if modern {
-            if graphics.rayTracing == true && Graphics.supportsRayTracing { env["SILVEX_RAY_TRACING"] = "1" }
+            if graphics.usesRayTracing {
+                env["SILVEX_RAY_TRACING"] = "1"
+            } else if graphics.liftShadows == true {
+                // WinMac estimates indirect light from visible surfaces. Keep some skylight
+                // in shade and limit how far a bright surface can push its neighbours.
+                env["WINMAC_AMBIENT_FLOOR"] = "0.48"
+                env["WINMAC_AMBIENT_SKY"] = "0.34,0.018,0.4"
+                env["WINMAC_AMBIENT_MIX"] = "0.18,0.9,0.35,1.8"
+                env["WINMAC_AMBIENT_SETTLE"] = "520,6"
+            }
             // Prompt artwork is independent of the keyboard layout and physical button mapping.
             if library.input.enabled, let prompts = library.input.prompts {
                 env["WINMAC_PROMPTS"] = prompts.rawValue

@@ -67,6 +67,17 @@ extension Checks {
         var custom = store.library
         let standard = try Job.make(custom,check:false,bundle:kit).environment
         precondition(standard["WINMAC_PROMPTS"] == nil && standard["SILVEX_RAY_TRACING"] == nil)
+        let shadowSettings = ["WINMAC_AMBIENT_FLOOR":"0.48", "WINMAC_AMBIENT_SKY":"0.34,0.018,0.4",
+                              "WINMAC_AMBIENT_MIX":"0.18,0.9,0.35,1.8", "WINMAC_AMBIENT_SETTLE":"520,6"]
+        func lighting(_ env:[String:String]) -> [String:String] { env.filter { shadowSettings[$0.key] != nil } }
+        precondition(lighting(standard).isEmpty)
+        var lifted = smart
+        lifted.liftShadows = true
+        precondition(lifted.custom && lifted.touched)
+        custom.graphics = lifted
+        custom = try reopen(custom,on:air)
+        let shaded = try Job.make(custom,check:false,bundle:kit).process().environment!
+        precondition(lighting(shaded) == shadowSettings && shaded["SILVEX_RAY_TRACING"] == nil)
         custom.input.buttons = "BAXYLR"
         custom.graphics.rayTracing = true
         precondition(custom.graphics.custom && custom.graphics.lighter.rayTracing == nil)
@@ -77,6 +88,7 @@ extension Checks {
             precondition(env["WINMAC_PROMPTS"] == style.rawValue && env["SILVEX_BUTTONS"] == "BAXYLR")
             precondition(env["WINMAC_DUALSENSE"] == nil && env["WINMAC_HOST_PADS"] == "1")
             precondition(env["SILVEX_RAY_TRACING"] == (Graphics.supportsRayTracing ? "1" : nil))
+            precondition(lighting(env) == (Graphics.supportsRayTracing ? [:] : shadowSettings))
         }
         custom.input.enabled = false
         let disabled = try Job.make(custom,check:false,bundle:kit).environment
@@ -85,7 +97,10 @@ extension Checks {
         custom.engine = older.path
         let legacy = try Job.make(custom,check:false,bundle:kit).environment
         precondition(legacy["WINMAC_PROMPTS"] == nil && legacy["SILVEX_RAY_TRACING"] == nil)
-        print("PASS · Button prompts, mappings and ray-traced lighting on supported engines")
+        custom.graphics.rayTracing = nil
+        let oldLighting = try Job.make(custom,check:false,bundle:kit).environment
+        precondition(lighting(oldLighting).isEmpty)
+        print("PASS · Button prompts, mappings, shadow detail and ray-traced lighting on supported engines")
         // The barrier was measured with one packaged engine. A manual Fast selection
         // still uses the engine's original dispatch path, as do unknown versions.
         let barrier = "WINMAC_MTL4_CLAMP_BARRIER"

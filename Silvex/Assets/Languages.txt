@@ -583,6 +583,13 @@ May lower the frame rate
 Peut réduire la fréquence d’images
 फ़्रेम रेट कम हो सकता है
 
+Lift shadows
+提亮阴影
+Осветлить тени
+تفتيح الظلال
+Éclaircir les ombres
+छायाएँ हल्की करें
+
 Steady edges
 稳定边缘
 Ровные края

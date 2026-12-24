@@ -50,8 +50,10 @@ struct Graphics: Codable, Equatable {
     var steadyEdges: Bool?
     var smoothLight: Bool?
     var smoothGlass: Bool?
+    var liftShadows: Bool?
     var rayTracing: Bool?
     static let supportsRayTracing = MTLCreateSystemDefaultDevice()?.supportsRaytracing == true
+    var usesRayTracing: Bool { rayTracing == true && Self.supportsRayTracing }
     // The game's own screen effects. On unless turned off.
     var screenBlur: Bool?
     var darkCorners: Bool?
@@ -60,7 +62,7 @@ struct Graphics: Codable, Equatable {
     var richPlants: Bool?
     var richLight: Bool?
     var making: FrameMethod { method ?? .flow }
-    var touched: Bool { method != nil || [steadyEdges,smoothLight,smoothGlass,rayTracing].contains(true) || [screenBlur,darkCorners,heatHaze].contains(false) || richPlants == true || richLight == true }
+    var touched: Bool { method != nil || [steadyEdges,smoothLight,smoothGlass,liftShadows,rayTracing].contains(true) || [screenBlur,darkCorners,heatHaze].contains(false) || richPlants == true || richLight == true }
     static let rates = [20,24,30,40,60]
     // The most frames the game renders each second. 0 leaves it to the preset.
     var pacing: Int { presentHz.flatMap { Self.rates.contains($0) ? $0 : nil } ?? 0 }

@@ -49,7 +49,7 @@ struct GraphicsPanel: View {
         return "Silvex chose \(g.base.name) for \(Hardware.chip), \(Hardware.memory) GB and \(cooling). Change anything below to override it."
     }
     /// A switch for something that is on, or off, unless the player says otherwise.
-    private func option(_ title:String,_ detail:String,_ path:WritableKeyPath<Graphics,Bool?>,usual:Bool = true) -> some View {
+    private func option(_ title:String,_ detail:String?,_ path:WritableKeyPath<Graphics,Bool?>,usual:Bool = true) -> some View {
         Row(title:title,detail:detail,reset:undo(store.library.graphics[keyPath:path] ?? usual != usual) { $0[keyPath:path] = nil }) {
             Toggle(tr(title),isOn:Binding(get:{store.library.graphics[keyPath:path] ?? usual},set:{store.library.graphics[keyPath:path] = $0 == usual ? nil : $0})).toggleStyle(.switch)
         }
@@ -58,6 +58,9 @@ struct GraphicsPanel: View {
         Heading("Picture fixes","wand.and.stars")
         if Graphics.supportsRayTracing {
             option("Ray-traced lighting","May lower the frame rate",\.rayTracing,usual:false)
+        }
+        if !store.library.graphics.usesRayTracing {
+            option("Lift shadows",nil,\.liftShadows,usual:false)
         }
         option("Steady edges","Stops railings, wires and window bars from blinking",\.steadyEdges,usual:false)
         option("Smooth light and shade","Clears dots on walls and grain in the shade under cars",\.smoothLight,usual:false)
