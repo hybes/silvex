@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Build Silvex with WinMac v0.1.16 and the optional M5 Air bridge.
 
-Pass the original Silvex 1.3-6 archive and an unused output directory.
+Pass the original Silvex 1.3-8 archive and an unused output directory.
 --winmac can point at a local checkout containing the pinned upstream commit.
 Requires the WinMac Rust and MinGW cross-build tools plus the macOS SDK.
 """
@@ -15,8 +15,8 @@ import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-STOCK = "c1bca382eeb6fefe0105ede4b92e0100f9985320f4a14bb3b09dfc8fce501d31"
-VERSION = "1.3-7-air1"
+STOCK = "a6c03d8d5558a4d506244ead9a6fc49260d67e608e2aa714a3340abb4c419bcb"
+VERSION = "1.3-8-air1"
 WINMAC = "7f643b48d71366e11519baeffdcefd0818aacac5"
 UPDATE = ("winmac-0.1.16.files", "winmac-0.1.16.patch")
 PATCHES = ("heap-hints.patch", "submit-hot-path.patch", "mfx-finish-quad.patch", "display-sync.patch")
@@ -86,7 +86,7 @@ def upgrade(root, checkout, products):
 
 def build(archive, out, run_tests, checkout):
     if digest(archive) != STOCK:
-        raise SystemExit("Expected the unmodified Silvex 1.3-6 engine archive.")
+        raise SystemExit("Expected the unmodified Silvex 1.3-8 engine archive.")
     out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         root = Path(tmp)
@@ -122,7 +122,7 @@ def build(archive, out, run_tests, checkout):
                 work / "tools/macos/metal-bridge.sh", "tools/metal/bridge")
             run("/bin/bash", HERE / "display-order.sh", work / "tools/metal/bridge/mtl4-fx.h")
             for name in ("mtl4-cmd.sh", "mtl4-fx.sh", "mfx-finish.sh", "present-in-turn.sh", "fg-spacing.sh",
-                         "fg-settle.sh", "shader-clean-default.sh"):
+                         "fg-settle.sh", "fg-multi.sh", "shader-clean-default.sh"):
                 run("/bin/sh", work / "tools/macos/tests" / name)
         shutil.rmtree(work)
         for path in air.rglob("*"):

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 
-// A queue sample describes the pipelines that WinMac has discovered so far.
+// A queue sample describes the pipelines that the engine has discovered so far.
 struct ShaderTick: Equatable {
     let time: Double
     let left, built: Int
@@ -18,6 +18,19 @@ struct ShaderTick: Equatable {
               let built = fields["built"].flatMap({ Int($0) }), (0...Int(Int32.max)).contains(built)
         else { return nil }
         return Self(time:t,left:left,built:built)
+    }
+}
+
+/// Every shader the game lists, made before it starts.
+struct ShaderLoad: Equatable {
+    let made, of: Int
+    var done: Bool { made >= of }
+    var fraction: Double { of > 1 ? Double(made) / Double(of) : 0 }
+    static func read(_ line: String) -> Self? {
+        let parts = line.split(separator:" ")
+        guard parts.count == 3, parts[0] == "SILVEX_PREPARING", let made = Int(parts[1]), let of = Int(parts[2]),
+              made >= 0, of > 0, made <= of else { return nil }
+        return Self(made:made,of:of)
     }
 }
 
@@ -87,7 +100,7 @@ extension Library {
             let root = home.appendingPathComponent("work/fps/runtime/ir-cache",isDirectory:true)
             return FileManager.default.fileExists(atPath:root.path) ? root : nil
         }
-        let name = engineBuild == PackedEngine.air16 ? "MetalCache-0.1.16" : "MetalCache"
+        let name = [PackedEngine.air16,PackedEngine.air2].contains(engineBuild ?? "") ? "MetalCache-0.1.16" : "MetalCache"
         return Self.directory.appendingPathComponent(name,isDirectory:true)
     }
     var waitsForQueue: Bool {
@@ -171,7 +184,7 @@ enum ShaderCache {
         let keys: Set<URLResourceKey> = [.isDirectoryKey,.isSymbolicLinkKey,.nameKey]
         for folder in try fm.contentsOfDirectory(at:root,includingPropertiesForKeys:Array(keys),options:.skipsHiddenFiles) {
             let name = folder.lastPathComponent
-            // metal-cache-v1-f1010 (WinMac 1.2), metal-cache-m4-v2-f1010-c0123456789abcdef-h1 (1.3).
+            // metal-cache-v1-f1010 (engine 1.2), metal-cache-m4-v2-f1010-c0123456789abcdef-h1 (1.3).
             guard name.range(of:"^metal-cache-(m4-)?v[0-9]+-f[0-9]+(-c?[0-9a-f]+)?(-h[0-9a-f]+)?$",options:.regularExpression) != nil else { continue }
             let meta = try folder.resourceValues(forKeys:keys)
             guard meta.isDirectory == true, meta.isSymbolicLink == false else { throw Problem("Invalid Metal cache folder.") }

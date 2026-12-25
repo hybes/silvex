@@ -62,11 +62,11 @@ extension Checks {
             let sent = try Job.make(store.library,check:false,bundle:kit).environment
             precondition(sent == (engine == newer ? before.merging(fast) { $1 } : before),engine.lastPathComponent)
         }
-        // Existing libraries retain the keyboard prompts. A fixed style only
+        // Automatic follows the last device. A fixed style only
         // changes the artwork, even with the original buttons rearranged.
         var custom = store.library
         let standard = try Job.make(custom,check:false,bundle:kit).environment
-        precondition(standard["WINMAC_PROMPTS"] == nil && standard["SILVEX_RAY_TRACING"] == nil)
+        precondition(standard["WINMAC_PROMPTS"] == "auto" && standard["SILVEX_RAY_TRACING"] == nil)
         let shadowSettings = ["WINMAC_AMBIENT_FLOOR":"0.48", "WINMAC_AMBIENT_SKY":"0.34,0.018,0.4",
                               "WINMAC_AMBIENT_MIX":"0.18,0.9,0.35,1.8", "WINMAC_AMBIENT_SETTLE":"520,6"]
         func lighting(_ env:[String:String]) -> [String:String] { env.filter { shadowSettings[$0.key] != nil } }
@@ -82,7 +82,7 @@ extension Checks {
         custom.graphics.rayTracing = true
         precondition(custom.graphics.custom && custom.graphics.lighter.rayTracing == nil)
         for style in ButtonPrompts.allCases {
-            custom.input.prompts = style
+            custom.input.prompts = style.rawValue
             let again = try reopen(custom,on:air)
             let env = try Job.make(again,check:false,bundle:kit).process().environment!
             precondition(env["WINMAC_PROMPTS"] == style.rawValue && env["SILVEX_BUTTONS"] == "BAXYLR")
@@ -92,7 +92,7 @@ extension Checks {
         }
         custom.input.enabled = false
         let disabled = try Job.make(custom,check:false,bundle:kit).environment
-        precondition(disabled["WINMAC_PROMPTS"] == nil && disabled["WINMAC_HOST_PADS"] == "0")
+        precondition(disabled["WINMAC_PROMPTS"] == "keyboard" && disabled["WINMAC_HOST_PADS"] == "0")
         custom.input.enabled = true
         custom.engine = older.path
         let legacy = try Job.make(custom,check:false,bundle:kit).environment
@@ -104,7 +104,7 @@ extension Checks {
         // The barrier was measured with one packaged engine. A manual Fast selection
         // still uses the engine's original dispatch path, as do unknown versions.
         let barrier = "WINMAC_MTL4_CLAMP_BARRIER"
-        for version in ["1.3-6","1.3-1","1.3-60","1.3-6-air1","1.3-7-air1",""] {
+        for version in ["1.3-6","1.3-1","1.3-60","1.3-6-air1","1.3-7-air1","1.3-8-air1",""] {
             _ = try write("WinMac-1.3/.silvex-prebuilt",Data((version+"\n").utf8))
             let automatic = try Job.make(store.library,check:false,bundle:kit)
             let enabled = version == "1.3-6" && Graphics.auto() == air && FrameMethod.own
@@ -132,6 +132,9 @@ extension Checks {
         precondition(tuned.waitsForQueue)
         _ = try write("WinMac-1.3/.silvex-prebuilt",Data("1.3-7-air1\n".utf8))
         let ready = try Job.make(tuned,check:false,bundle:kit)
+        _ = try write("WinMac-1.3/.silvex-prebuilt",Data("1.3-8-air1\n".utf8))
+        let nextAir = try Job.make(tuned,check:false,bundle:kit)
+        precondition(nextAir.environment == ready.environment && tuned.waitsForQueue)
         let oldCache = Library.directory.appendingPathComponent("MetalCache").path
         let newCache = Library.directory.appendingPathComponent("MetalCache-0.1.16").path
         precondition(previous.environment["WINMAC_METAL_CACHE"] == oldCache)
@@ -222,7 +225,7 @@ extension Checks {
             let sent = try Job.make(linked,check:false,bundle:kit).environment
             precondition(sent["SILVEX_FG_METHOD"] == nil)
             var otherLauncher = linked
-            otherLauncher.input.prompts = .playstation
+            otherLauncher.input.prompts = "playstation"
             otherLauncher.graphics.rayTracing = true
             let untouched = try Job.make(otherLauncher,check:false,bundle:kit).environment
             precondition(untouched["WINMAC_PROMPTS"] == nil && untouched["SILVEX_RAY_TRACING"] == nil)

@@ -104,10 +104,13 @@ struct RunReport: Codable, Identifiable {
     let gpu:Int?
     let memory, hot:Bool
     let shaderTime:Double
-    init?(_ run:Benchmark, profile:Graphics, date:Date = Date()) {
+    /// The build of the engine that was tested. Nil in runs from before 2.0.
+    let engine:String?
+    init?(_ run:Benchmark, profile:Graphics, engine:String? = nil, date:Date = Date()) {
         guard run.complete else { return nil }
         self.date = date
         self.profile = profile
+        self.engine = engine
         length = run.length
         fps = run.rendered
         displayed = run.displayed
@@ -119,7 +122,11 @@ struct RunReport: Codable, Identifiable {
         shaderTime = run.shaderTime
     }
     var generated:Bool { displayed > fps + 0.0001 }
-    var reached:Bool { fps >= Benchmark.target }
+    /// With frame generation, the frames the game may render each second when that is less than the target.
+    /// Such a run is measured against its own limit: it could never reach 35.
+    var limit:Int? { profile.fg ? profile.resolvedRate().flatMap { Double($0) < Benchmark.target ? $0 : nil } : nil }
+    var goal:Double { limit.map { Double($0)*0.9 } ?? Benchmark.target }
+    var reached:Bool { fps >= goal }
     var cleanTarget:Bool { reached && !profile.fg && !generated }
     // A run affected by pressure or a cold cache isn't a basis for raising the frame cap.
     var retestReason:String? {
@@ -131,6 +138,9 @@ struct RunReport: Codable, Identifiable {
     }
     var observation:String {
         if let retestReason { return retestReason }
+        if let limit {
+            return reached ? "Held its limit of \(limit) rendered FPS. Frame generation adds the rest." : "Below its limit of \(limit) rendered FPS. Try a lower render scale and retest."
+        }
         if profile.pacing == 30 { return "Try experimental 40 FPS pacing to test the 35 FPS target." }
         if generated || profile.fg { return "Repeat with frame generation off to verify the rendered target." }
         if reached { return "35+ rendered FPS on this run. Repeat the test in a busier scene." }
@@ -138,14 +148,27 @@ struct RunReport: Codable, Identifiable {
         if let gpu, gpu >= 90 { return "High system GPU load. Try a lower render scale and retest." }
         return "Below 35 rendered FPS. Compare the same route after tuning."
     }
+    /// The next step below for a run with a limit of its own. Frame generation stays on.
+    private func lighter(_ start:Graphics) -> Graphics? {
+        var config = start
+        if config.rayTracing == true { config.rayTracing = nil }
+        else if config.extraDetail == true { config.extraDetail = nil }
+        else if config.percent > 45 { config.scale = max(45,config.percent-10) }
+        else if config.output != .hd { config.output = config.output == .full ? .plus : .hd }
+        else { return nil }
+        return config == start ? nil : config
+    }
     // A bounded next-launch experiment. Never silently overwrite manual choices.
     func next(linked:Bool) -> Graphics? {
         guard retestReason == nil else { return nil }
         var config = profile
+        if limit != nil && (reached || hot || memory || shaderTime > 0) { return nil }
+        if limit != nil { return lighter(config) }
         if profile.pacing == 30 { config.presentHz = 40 }
         else if profile.fg { config.generation = false; if !linked { config.presentHz = 40 } }
         else if generated || reached { return nil }
         else if !linked && profile.pacing == 0 { config.presentHz = 40 }
+        else if config.rayTracing == true { config.rayTracing = nil }
         else if config.extraDetail == true { config.extraDetail = nil }
         else if !linked && (gpu ?? 100) < 80 && config.lightWorld != true { config.lightWorld = true }
         else if config.preset >= 8 { config = Graphics(preset:7) }
@@ -191,9 +214,15 @@ extension Store {
         library.graphics = profile(preset)
     }
     var speedProfile:Graphics { profile(.find(6)) }
+    /// The included engine's own version. A new engine can be faster or slower, so older runs give no advice.
+    var engineBuild:String? {
+        guard !library.engine.isEmpty, let text = try? String(contentsOfFile:library.engine+"/.silvex-prebuilt",encoding:.utf8) else { return nil }
+        let build = text.trimmingCharacters(in:.whitespacesAndNewlines)
+        return build.isEmpty ? nil : build
+    }
     var runs:[RunReport] { game?.results ?? [] }
     var suggestion:Graphics? {
-        guard canTune, let result = runs.first, result.profile == library.graphics else { return nil }
+        guard canTune, let result = runs.first, result.profile == library.graphics, result.engine == engineBuild else { return nil }
         let next = result.next(linked:game?.linked == true)
         if next?.pacing == 40 && !managed && !supportsTiming { return nil }
         return next

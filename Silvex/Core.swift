@@ -143,13 +143,20 @@ struct Library: Codable {
     var games: [Game] = []
     var selected: UUID?
     var engine = ""
+    /// The engine folder an earlier version played with. Only its saves are read.
+    var oldEngine: String?
     var options = Options()
     var defaultPreset = Preset.suggested
     var defaultGraphics: Graphics?
     var waitForShaders: Bool?
+    var loadsEveryShader: Bool? // Before the game starts, once for each engine. On unless turned off.
     var defaultAutomatic: Bool?
     var hidesScene: Bool?
     var format: Int?
+    /// The engine's own messages, without its internal name. Paths stay as they are.
+    static func plain(_ text: String) -> String {
+        text.replacingOccurrences(of:#"(?<![/\w-])WinMac(?![\w-]|/)(: )?"#,with:"Engine$1",options:.regularExpression)
+    }
     var current: Game? { games.first { $0.id == selected } ?? games.first }
     var preset: Preset { .find(current?.preset ?? defaultPreset) }
     mutating func setEngine(_ root: URL) {
@@ -241,15 +248,16 @@ struct Job {
         let root = URL(fileURLWithPath: library.engine).resolvingSymlinksInPath().standardizedFileURL
         guard !library.engine.isEmpty, fm.fileExists(atPath:root.appendingPathComponent(".winmac-root").path),
               fm.isExecutableFile(atPath:root.appendingPathComponent("tools/macos/repro-native.sh").path) else {
-            throw Problem("Choose the WinMac-16GB folder in Setup.")
+            throw Problem("The engine was not found. Open Setup to install it.")
         }
         let script = bundle.appendingPathComponent("Play Silvex.command")
         guard fm.fileExists(atPath:script.path) else { throw Problem("Reinstall Silvex. The bundled launcher is missing.") }
         env["WINMAC_ROOT"] = root.path
+        if let old = library.oldEngine, old != root.path { env["SILVEX_OLD_ENGINE"] = old }
         if let game {
             let file = try GameFile.inspect(URL(fileURLWithPath:game.path))
             guard !file.url.path.hasPrefix(root.path + "/"), !file.url.path.hasPrefix(bundle.path + "/") else {
-                throw Problem("Select a game executable outside WinMac and Silvex.")
+                throw Problem("Select a game executable outside Silvex.")
             }
         }
         env["SILVEX_FULLSCREEN"] = library.options.fullscreen == true ? "1" : "0"
@@ -275,9 +283,7 @@ struct Job {
                 env["WINMAC_AMBIENT_SETTLE"] = "520,6"
             }
             // Prompt artwork is independent of the keyboard layout and physical button mapping.
-            if library.input.enabled, let prompts = library.input.prompts {
-                env["WINMAC_PROMPTS"] = prompts.rawValue
-            }
+            env["WINMAC_PROMPTS"] = library.input.picture
         }
         env["SILVEX_PRESENT_HZ"] = String(modern ? (graphics.resolvedRate() ?? 0) : graphics.pacing)
         // Keep the clamped arguments, but order their use with a Metal 4 barrier instead
@@ -300,6 +306,7 @@ struct Job {
         }
         if library.hidesScene != true { env["SILVEX_PICTURE"] = Library.scene.path }
         env["WINMAC_METAL_CACHE"] = library.cacheRoot?.path
+        if library.loadsEveryShader != false { env["SILVEX_PREPARE"] = "all" }
         return Job(script:script,arguments:[choice,game.path],environment:env)
     }
     func process() -> Process {

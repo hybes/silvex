@@ -91,7 +91,7 @@ if [[ "${TEST_SPEED:-0}" == 1 ]]; then
   [[ "$WINMAC_METALFX_FG" == 0 && "$SILVEX_PRESENT_HZ" == 40 ]]
 fi
 [[ "$SILVEX_FG60" == "${EXPECT_FG60:-$WINMAC_METALFX_FG}" ]]
-[[ -z "${WINMAC_KEPT_MIPS_MB:-}" && "$SILVEX_TITLE" == 'Silvex by @zidhuxd' ]]
+[[ -z "${WINMAC_KEPT_MIPS_MB:-}" && "$SILVEX_TITLE" == 'Silvex Game' ]]
 echo "${WINMAC_STREAM_BUDGET:-title} ${SILVEX_PRESENT_HZ:-0}" > "$TEST_REPORT.low"
 [[ "$WINMAC_METALFX_FG" == 0 || "$SILVEX_FG60_REAL" == "${EXPECT_REAL:-$SILVEX_FG60_REAL}" ]]
 echo "$WINMAC_RENDER_SCALE $WINMAC_GRAPHICS_PRESET $WINMAC_FIDELITYFX_METALFX $WINMAC_METALFX_FG ${WINMAC_METALFX_SHARPNESS:-auto}" > "$TEST_REPORT"
@@ -171,9 +171,11 @@ STUB
 cat > "$new/tools/macos/repro-native.sh" <<'STUB'
 #!/bin/bash
 set -eu
+if [[ "${WINMAC_PREWARM:-}" == pipelines ]]; then echo x >> "$TEST_REPORT.every"; echo 'a.rpf: 1 of 4 containers (25%), 1 s; all files so far: 0 cached'; echo 'a.rpf: 3 of 9 pipelines to make (33%), 1 s'; echo 'b.rpf: 1 of 2 containers (50%), 2 s; all files so far: 1 cached'; exit "${TEST_EVERY:-0}"; fi
 if [[ "${WINMAC_PREWARM:-}" == recent ]]; then echo "$RAYS" > "$TEST_REPORT.lighting"; echo ready > "$TEST_REPORT.recent"; exit 1; fi
-[[ "$#" == 1 && "$1" == */Test.exe && "$WINMAC_ONE_PAD$WINMAC_APP" == 11 && "$WINMAC_APP_NAME" == 'Silvex Game' && "$SILVEX_TITLE" == 'Silvex by @zidhuxd' ]]
+[[ "$#" == 1 && "$1" == */Test.exe && "$WINMAC_ONE_PAD$WINMAC_APP" == 11 && "$WINMAC_APP_NAME" == 'Silvex Game' && "$SILVEX_TITLE" == 'Silvex Game' ]]
 [[ "$RAYS" == "${EXPECT_RAYS:-0}" && "$WINMAC_GPU$WINMAC_SET$WINMAC_CONSOLE" == metal16gbseries-s && -z "$WINMAC_KEYS" && "$WINMAC_AUDIO_CUSHION_MS" == 60 ]]
+[[ "$WINMAC_MIXER_DIRECT" == 1 ]]
 if [[ "$RAYS" == 1 ]]; then
   [[ "$(cat "$TEST_REPORT.lighting")" == 1 && "$WINMAC_PROMPTS" == playstation && "$WINMAC_KEYMAP" == pc && "$WINMAC_DEPTH_OF_FIELD" == 0 ]]
 fi
@@ -206,6 +208,18 @@ done <<'NEW'
 10 40 0 2 1280x720 60% 0 2 0.40 40
 NEW
 [[ $(cat "$TEST_REPORT.saves") == "$tmp/Engines/WinMac-1.2/target/wineprefix-play" && $(cat "$TEST_REPORT.recent") == ready && ! -e "$tmp/support/Saves/controls.ini" ]]
+# The saves of a folder chosen in an earlier version come in as well, when it is still there.
+mkdir -p "$tmp/Old Folder/target/wineprefix-play"
+SILVEX_OLD_ENGINE="$tmp/Old Folder" next 7 "$tmp/Local Folder/Test.exe" >/dev/null; [[ $(cat "$TEST_REPORT.saves") == "$tmp/Old Folder/target/wineprefix-play" ]]
+SILVEX_OLD_ENGINE="$tmp/Gone" next 7 "$tmp/Local Folder/Test.exe" >/dev/null; [[ $(cat "$TEST_REPORT.saves") == *"/WinMac-1.2/target/wineprefix-play" ]]
+# Every shader is made once for each engine, with its progress told. One that failed is tried again, and the game starts either way.
+every() { TEST_EVERY=$1 SILVEX_FREE_KB=${2:-9000000} SILVEX_PREPARE=all WINMAC_METAL_CACHE="$tmp/Metal Cache" next 7 "$tmp/Local Folder/Test.exe"; }
+/bin/rm -f "$TEST_REPORT.every"; printf 1.3-8 > "$new/.silvex-prebuilt"
+every 0 7000000 > "$tmp/every.txt"; grep -q "^Less than 8 GB is free" "$tmp/every.txt"; [[ ! -e "$TEST_REPORT.every" ]]
+every 1 > "$tmp/every.txt"; [[ $(grep '^SILVEX_PREPARING' "$tmp/every.txt" | head -4 | tr '\n' ,) == 'SILVEX_PREPARING 0 1,SILVEX_PREPARING 100 1000,SILVEX_PREPARING 599 1000,SILVEX_PREPARING 1 1,' ]]; grep -qx 'SILVEX_PREPARING 1 1' "$tmp/every.txt"
+every 0 >/dev/null; every 0 > "$tmp/every.txt"
+[[ $(grep -c x "$TEST_REPORT.every") == 2 && -e "$tmp/Metal Cache/.every-shader-1.3-8" ]] && ! grep -q PREPARING "$tmp/every.txt"
+/bin/rm -f "$new/.silvex-prebuilt"
 [[ $(cat "$TEST_REPORT.lighting") == 0 ]]
 SILVEX_RAY_TRACING=1 EXPECT_RAYS=1 WINMAC_PROMPTS=playstation SILVEX_SCREEN_BLUR=0 next 7 "$tmp/Local Folder/Test.exe" >/dev/null
 for bad in SILVEX_SCREEN_SCALE=2 SILVEX_PRESENT_HZ=35 SILVEX_FG=2 SILVEX_SCALE=101 SILVEX_OUTPUT=4k SILVEX_RAY_TRACING=hybrid; do

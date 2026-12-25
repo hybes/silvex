@@ -63,7 +63,7 @@ extension Checks {
                   problem:"Choose the main .exe.")
         for (line,reason) in [("2026-12-23 is a date","2026-12-23 is a date"),("2026-12-2","2026-12-2"),("\u{1B}[2J2026-12-23T22:15:20Z","[2J2026-12-23T22:15:20Z"),
                               ("Bell\u{7} "+String(repeating:"é",count:300),"Bell "+String(repeating:"é",count:215)),
-                              ("\u{7}","WinMac exited with code 7. Check your installation.")] {
+                              ("\u{7}","The engine exited with code 7. Check your installation.")] {
             let result = try play(say([log,line,log]) + "exit 7",listening:false)
             precondition(result.problem == reason,result.problem)
         }

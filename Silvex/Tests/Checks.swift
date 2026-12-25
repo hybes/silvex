@@ -15,6 +15,7 @@ import Foundation
         try installTests(base)
         try progressTests(base)
         try performanceTests(base)
+        Graphics.easy = false
         try checkAirProfile()
         try checkSession(base)
         try checkShaderCache(base)
@@ -113,7 +114,7 @@ import Foundation
         precondition(Preset.recommend(chip:"Apple M5",memory:16,modern:false) == 1)
         precondition(Preset.recommend(chip:"Apple M2",memory:16,modern:true) == 3)
         precondition(Preset.recommend(chip:"Apple M1",memory:8,modern:true) == 1)
-        precondition(Installer.stage("SX_STEP Verifying WinMac source") == "Verifying WinMac source")
+        precondition(Installer.stage("SX_STEP Verifying the engine source") == "Verifying the engine source")
         let dmg = base.appendingPathComponent("Apple Toolkit.dmg")
         try Data().write(to:base.appendingPathComponent("install.zsh"))
         let install = try Installer.job(toolkit:dmg,bundle:base)
@@ -206,6 +207,8 @@ import Foundation
             precondition(job.environment["WINMAC_METAL_FPS_OVERLAY"] == "1")
             precondition(job.environment["WINMAC_METAL_CACHE"] == nil)
         }
+        precondition(ShaderLoad.read("SILVEX_PREPARING 5633 8228") == ShaderLoad(made:5633,of:8228) && ShaderLoad.read("SILVEX_PREPARING 1 1")!.done)
+        for bad in ["SILVEX_PREPARING 2 1","SILVEX_PREPARING -1 4","SILVEX_PREPARING 1","SILVEX_PREPARING 0 0","PREPARING 1 2"] { precondition(ShaderLoad.read(bad) == nil) }
         lib.waitForShaders = false
         let noPanel = try Job.make(lib,check:false,bundle:kit)
         precondition(noPanel.environment["WINMAC_METAL_FPS_OVERLAY"] == "0")
@@ -394,7 +397,26 @@ import Foundation
         print("PASS · 1.2 migration, backup, offline paths, relocation, recovery and per-game graphics")
         precondition(Graphics.auto(chip:"Apple M5",memory:16,modern:true) == Graphics(preset:7))
         precondition(Graphics.auto(chip:"Apple M5 Pro",memory:24,modern:true) == Graphics(preset:8))
+        Graphics.easy = false
         precondition(Graphics(preset:7).output == .full && Graphics(preset:7).fg && Graphics(preset:7).render == "864 × 480")
+        Graphics.easy = true
+        var warm = Graphics(preset:7)
+        precondition(!warm.custom && warm.frames == 4 && warm.resolvedRate(fanless:true) == 15 && warm.environment["SILVEX_FG_MULTIPLIER"] == "4")
+        precondition(warm.environment["SILVEX_STEADY_EDGES"] == "1" && warm.environment["SILVEX_SMOOTH_LIGHT"] == "1" && !Graphics(preset:6).edges)
+        precondition(warm.percent == 50 && warm.sharpen == 20 && warm.environment["SILVEX_SMOOTH_GLASS"] == "1" && Graphics(preset:8).percent == 60)
+        let fanless = Graphics.auto(chip:"Apple M5",memory:24,modern:true,fanless:true)
+        precondition(fanless.frames == 4 && fanless.resolvedRate(fanless:true) == 15 && fanless.percent == 50)
+        precondition(fanless.environment["SILVEX_SHARP"] == "20")
+        warm.sharpness = 45
+        precondition(warm.environment["SILVEX_SHARP"] == "45")
+        warm.sharpness = nil
+        warm.steadyEdges = false
+        precondition(warm.custom && warm.environment["SILVEX_STEADY_EDGES"] == nil && warm.environment["SILVEX_SMOOTH_LIGHT"] == "1")
+        warm.steadyEdges = nil; warm.generate(2)
+        precondition(warm.custom && warm.frames == 2 && warm.resolvedRate(fanless:true) == 20)
+        warm.generate(4)
+        precondition(warm.multiplier == nil && warm.frames == 4)
+        Graphics.easy = false
         var paced = Graphics(preset:7)
         precondition(paced.frames == 2 && paced.pacing == 0 && paced.environment["SILVEX_FG_MULTIPLIER"] == "2")
         paced.generate(3); paced.presentHz = 20
@@ -584,7 +606,6 @@ import Foundation
         let result = RunReport(test,profile:smooth)!
         precondition(result.generated && !result.reached && result.gpu == 92 && result.low == nil)
         precondition(result.memory && result.hot && result.next(linked:false) == nil)
-        // Both frame generation and an explicit 30 FPS cap normally suggest a 40 FPS test.
         // Keep the advice and the action consistent when the run needs repeating first.
         for issue in ["thermal","memory","shaders","gap","none"] {
             var trial = Benchmark(length:.sustained)
@@ -595,10 +616,15 @@ import Foundation
                              settled:!compiling,constrained:affected && issue == "memory",
                              thermal:affected && issue == "thermal",measuringShaders:compiling)
             }
-            for profile in [Graphics(preset:7),Graphics(preset:7,presentHz:30)] {
+            for profile in [Graphics(preset:7),Graphics(preset:7,presentHz:30),Graphics(preset:7,presentHz:40)] {
                 let report = RunReport(trial,profile:profile)!
                 if issue == "none" {
-                    precondition(report.retestReason == nil && report.next(linked:false)?.pacing == 40)
+                    precondition(report.retestReason == nil)
+                    let next = report.next(linked:false)
+                    if report.limit != nil {
+                        if report.reached { precondition(next == nil) }
+                        else { precondition(next?.fg == true && next?.pacing == profile.pacing) }
+                    } else { precondition(next?.pacing == 40 && next?.fg == false) }
                 } else {
                     precondition(report.retestReason == report.observation && report.next(linked:false) == nil)
                 }
@@ -611,6 +637,27 @@ import Foundation
         let under = RunReport(quick,profile:Graphics.refined(.find(3)))!
         precondition(quick.adviseLower && under.next(linked:false)?.percent == 65)
         precondition(RunReport(quick,profile:Graphics(preset:4,generation:false))?.next(linked:false)?.pacing == 40)
+        // A fanless Mac is held to 15 or 20 rendered frames. Holding that is a pass, and never a reason to turn frame generation off.
+        func capped(_ rate:Double,_ profile:Graphics) throws -> RunReport {
+            var run = Benchmark()
+            for n in 0...60 { run.record(Sample(real:rate,total:rate*Double(profile.frames),duration:1,time:Double(n)),settled:true,constrained:false,gpu:70) }
+            return RunReport(run,profile:profile,engine:"1.3-8")!
+        }
+        let air = Graphics(preset:7,presentHz:20,multiplier:2)
+        let held = try capped(19.5,air), slow = try capped(12,air)
+        precondition(held.limit == 20 && held.reached && held.next(linked:false) == nil && held.observation.hasPrefix("Held its limit of 20"))
+        precondition(!slow.reached && slow.next(linked:false)?.fg == true && slow.next(linked:false) != air)
+        let four = Graphics(preset:7,presentHz:15,multiplier:4)
+        let steady = try capped(15,four), behind = try capped(12,four)
+        precondition(steady.limit == 15 && steady.reached && steady.generated && !steady.cleanTarget)
+        precondition(!behind.reached && behind.next(linked:false) != nil)
+        var step:Graphics? = air, steps = 0
+        while let now = step { precondition(now.fg); step = try capped(12,now).next(linked:false); steps += 1; precondition(steps < 12) }
+        precondition(result.limit == nil && result.engine == nil)
+        // Runs saved by earlier versions still open, without an engine.
+        var saved = try JSONSerialization.jsonObject(with:JSONEncoder().encode(held)) as! [String:Any]
+        saved["engine"] = nil
+        precondition(try! JSONDecoder().decode(RunReport.self,from:JSONSerialization.data(withJSONObject:saved)).engine == nil)
         quick.reset()
         quick.record(sample,settled:true,constrained:false)
         quick.record(Sample(real:40,total:40,duration:1,time:9),settled:true,constrained:false)
@@ -639,7 +686,7 @@ import Foundation
         precondition(Installer.stage("==> building the x86_64 libraries Wine needs") == "Building libraries")
         precondition(Installer.stage("==> building CrossOver Wine (about 30 minutes the first time)") == "Building Wine")
         precondition(Installer.stage("==> adding D3DMetal from sample.dmg") == "Preparing Apple graphics")
-        precondition(Installer.stage("==> building WinMac") == "Building WinMac")
+        precondition(Installer.stage("==> building WinMac") == "Building the engine")
         precondition(Installer.stage("==> building the Metal bridge") == "Building the Metal bridge")
         reader.record("Building libraries",now:time(2))
         try write("deps-x86/lib/libgmp.10.dylib","lib",3)
@@ -679,7 +726,7 @@ import Foundation
         let install = reader.snapshot(now:time(229))
         precondition(install.title == "Installing Wine" && install.percent == nil && install.estimate == nil)
         reader.record("Preparing Apple graphics",now:time(230))
-        reader.record("Building WinMac",now:time(231))
+        reader.record("Building the engine",now:time(231))
         reader.record("Building libraries",now:time(232))
         precondition(reader.snapshot(now:time(232)).phase == .engine)
         reader.record("Checking the finished build",now:time(233))
@@ -694,7 +741,7 @@ import Foundation
         precondition(store.readyLabel.contains("60.0%"))
         store.installing = false
         store.beginTracking()
-        precondition(store.readyLabel.contains("Starting WinMac"))
+        precondition(store.readyLabel.contains("Starting the engine"))
         store.receive(ShaderTick(time:1,left:150,built:50))
         precondition(store.readyLabel.contains("25%"))
         store.endTracking()
@@ -740,6 +787,55 @@ import Foundation
             last = now.overall!
         }
     }
+    /// Only the engine inside Silvex is used. A folder from an earlier version is let go of, and its saves come along.
+    @MainActor static func ownEngineTests() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("Silvex own \(UUID().uuidString)")
+        defer { try? fm.removeItem(at:base) }
+        let kit = base.appendingPathComponent("kit"), engine = base.appendingPathComponent("engine"), tools = engine.appendingPathComponent("tools/macos")
+        for dir in [kit,tools] { try fm.createDirectory(at:dir,withIntermediateDirectories:true) }
+        for name in ["engine.zsh","install.zsh","Play Silvex.command"] { try Data().write(to:kit.appendingPathComponent(name)) }
+        precondition(try! Installer.job(toolkit:nil,bundle:kit).environment.isEmpty)
+        let dmg = kit.appendingPathComponent("a.dmg")
+        precondition(try! Installer.job(toolkit:dmg,bundle:kit).environment == ["GPTK_DMG":dmg.path])
+        precondition(Store.isOwn(engine.path) && !Store.isOwn(Installer.root.path) && !Store.isOwn(Installer.previous.path))
+        try Data().write(to:engine.appendingPathComponent(".winmac-root"))
+        let runner = tools.appendingPathComponent("repro-native.sh")
+        try Data().write(to:runner); try fm.setAttributes([.posixPermissions:0o700],ofItemAtPath:runner.path)
+        var library = Library()
+        library.engine = engine.path
+        precondition(try! Job.make(library,check:true,bundle:kit).environment["SILVEX_OLD_ENGINE"] == nil)
+        library.oldEngine = "/Volumes/Games/My Folder"
+        precondition(try! Job.make(library,check:true,bundle:kit).environment["SILVEX_OLD_ENGINE"] == "/Volumes/Games/My Folder")
+        let reopened = try JSONDecoder().decode(Library.self,from:JSONEncoder().encode(library))
+        precondition(reopened.oldEngine == library.oldEngine && reopened.engine == library.engine)
+        // The engine's messages are shown without its internal name. Paths are not touched.
+        precondition(Library.plain("WinMac: panic on thread 3") == "Engine: panic on thread 3")
+        precondition(Library.plain("Update WinMac in Setup") == "Update Engine in Setup")
+        precondition(Library.plain("/a/Engines/WinMac-1.3/x") == "/a/Engines/WinMac-1.3/x")
+        // Nothing the player can read has it either: not in any language, and not in the app's own texts.
+        let name = "Win" + "Mac"
+        let phrases = try String(contentsOf:URL(fileURLWithPath:"Assets/Languages.txt"),encoding:.utf8)
+        precondition(!phrases.contains(name))
+        for file in try fm.contentsOfDirectory(atPath:".") where file.hasSuffix(".swift") {
+            for line in try String(contentsOfFile:file,encoding:.utf8).components(separatedBy:"\n") where line.contains(name) {
+                let internalUse = line.contains("Engines/"+name) || line.contains("building "+name) || line.contains("replacingOccurrences") || line.trimmingCharacters(in:.whitespaces).hasPrefix("//")
+                precondition(internalUse,"\(file): \(line)")
+            }
+        }
+        print("PASS · only the included engine, saves of an earlier folder kept, its name shown nowhere")
+        var input = InputSettings()
+        precondition(input.picture == "auto")
+        input.prompts = "playstation"
+        precondition(input.picture == "playstation")
+        input.prompts = "other"
+        precondition(input.picture == "auto")
+        input.enabled = false
+        precondition(input.picture == "keyboard")
+        let old = try JSONDecoder().decode(InputSettings.self,from:Data(#"{"keys":"WASDFGHQEUOVRCPIJKLBXY","buttons":"ABXYLR","enabled":true,"unified":false,"rumble":false,"zone":15,"gain":100,"sound":false}"#.utf8))
+        precondition(old.picture == "auto")
+        print("PASS · button pictures follow the controller, settings of earlier versions open")
+    }
     static func languageTests() throws {
         let text = try String(contentsOf:URL(fileURLWithPath:"Assets/Languages.txt"),encoding:.utf8)
         var seen = Set<String>()
@@ -763,7 +859,7 @@ import Foundation
         precondition(Language.current == .english && tr("Play") == "Play")
         print("PASS · six languages, every text complete, names and numbers kept")
     }
-    static func installTests(_ root: URL) throws {
+    @MainActor static func installTests(_ root: URL) throws {
         let home = root.appendingPathComponent("Test User")
         func misplaced(_ path: String) -> Bool { AppInstall.isMisplaced(URL(fileURLWithPath:path),home:home) }
         precondition(misplaced(home.path + "/Downloads/Silvex.app"))
@@ -779,6 +875,7 @@ import Foundation
         }
         precondition(Installer.missing(toolkit:nil,packed:true).isSubset(of:Set(Installer.steps(packed:true))))
         try packedTests()
+        try ownEngineTests()
         try languageTests()
         print("PASS · opening from Downloads or a translocated copy asks for a move to Applications")
     }

@@ -12,7 +12,7 @@ struct SetupPage: View {
         let linked = store.game?.linked == true
         let saves = store.game?.saves ?? ""
         let modern = store.modernEngine
-        return PageView(title:"Setup",detail:linked ? "This game uses its own launcher." : store.needsEngine ? "Silvex needs the WinMac engine to run games. Follow the steps to get it." : "Updates keep your games and saves.") {
+        return PageView(title:"Setup",detail:linked ? "This game uses its own launcher." : store.needsEngine ? "Finish the steps below. Silvex then installs its engine by itself." : "Updates keep your games and saves.") {
             Text(tr:store.diskSpace).font(.system(size:13)).foregroundStyle(Color.soft)
         } content: {
             Heading("Language","globe")
@@ -28,16 +28,15 @@ struct SetupPage: View {
                     }.disabled(store.locked)
                 }
                 entry("Engine",linked ? "Existing launcher, with restricted file access and no network" :
-                        (store.needsPerformanceUpdate ? "Optional update for 1% lows and 30 / 40 FPS pacing." : store.needsAudioUpdate ? "Update available for smoother audio." : store.needsSmoothUpdate ? "Update available for 60 Hz frame generation." : store.needsSteadyUpdate ? "Update available for steadier frames and less memory." : store.engineUpdate != nil ? "A newer build is ready, with better water. It takes about a minute." : store.outdated ? "A new engine is ready: the game's full picture, 2x to 4x frame generation and any frame rate." : store.library.engine)) {
+                        (store.needsPerformanceUpdate ? "Optional update for 1% lows and 30 / 40 FPS pacing." : store.needsAudioUpdate ? "Update available for smoother audio." : store.needsSmoothUpdate ? "Update available for 60 Hz frame generation." : store.needsSteadyUpdate ? "Update available for steadier frames and less memory." : store.engineUpdate != nil ? "A newer build is ready, with better water. It takes about a minute." : store.outdated ? "A new engine is ready: the game's full picture, 2x to 4x frame generation and any frame rate." : store.packed && store.managed ? "Installed. It came with Silvex." : "Installed.")) {
                     if !linked {
                         if store.requirement == nil {
                             if store.outdated || store.engineUpdate != nil {
                                 Button(tr("Update Engine")) { store.install(play:false) }
                             } else if store.managed {
-                                Button(tr(store.needsMetalUpdate || store.needsPerformanceUpdate || store.needsAudioUpdate || store.needsSmoothUpdate || store.needsSteadyUpdate || !store.enhanced ? "Update WinMac" : "Repair")) { store.install(play:false) }
+                                Button(tr(store.needsMetalUpdate || store.needsPerformanceUpdate || store.needsAudioUpdate || store.needsSmoothUpdate || store.needsSteadyUpdate || !store.enhanced ? "Update Engine" : "Repair")) { store.install(play:false) }
                             }
                         }
-                        Button(tr("Choose Folder")) { store.chooseEngine() }
                     }
                     if !store.needsMetalUpdate { Button(tr("Check Setup")) { store.launch(check:true) } }
                 }.disabled(store.locked)
@@ -101,7 +100,7 @@ private struct EngineSteps: View {
         let ready = store.absent?.isEmpty == true
         let steps = Installer.steps(packed:store.packed)
         let need = store.packed ? "about a minute and 2 GB." : "about an hour and 15 GB."
-        Heading("Get the engine","cpu.fill")
+        Heading("Engine","cpu.fill")
         ForEach(Array(steps.enumerated()),id:\.element) { index,item in
             let done = store.absent.map { !$0.contains(item) } ?? false
             step(index+1,done:done,item.name,store.absent == nil ? "Checking…" : done ? (item == .toolkit ? store.toolkit?.lastPathComponent ?? "Ready" : "Ready") : item.help) {
@@ -111,14 +110,11 @@ private struct EngineSteps: View {
                 }
             }
         }
-        step(steps.count+1,done:false,store.packed ? "Install WinMac" : "Download WinMac",
-             !ready ? "Finish the steps above first. Then this takes \(need)" :
+        step(steps.count+1,done:false,store.packed ? "Engine" : "Download the engine",
+             !ready ? store.packed ? "It is already inside Silvex, and installs by itself after the steps above." : "Finish the steps above first. Then this takes \(need)" :
                 store.packed ? "It is already inside Silvex. Takes \(need)" : "Downloads the source and builds it here. Takes \(need)") {
             Button(tr(store.packed ? "Install Engine" : "Download Engine")) { store.install(play:false) }.buttonStyle(GlassStyle(blue:true)).disabled(!ready)
         }.disabled(store.locked)
-        Row(title:"Already have WinMac?",detail:"Choose the patched WinMac-16GB folder on this Mac.") {
-            Button(tr("Choose Folder")) { store.chooseEngine() }.glassButton()
-        }.padding(.leading,40).disabled(store.locked)
         Heading("Your game","externaldrive.fill")
             .onAppear { store.checkSteps() }
             .onReceive(clock) { _ in store.checkSteps() }
