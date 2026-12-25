@@ -9,9 +9,9 @@ struct ShaderPanel: View {
             HStack {
                 Text(tr:store.shaderTitle).font(.headline)
                 Spacer()
-                Button(tr("Skip")) { store.waiting = false }.glassButton()
+                Button(tr("Skip")) { store.skipWaiting() }.glassButton()
             }
-            if let value = progress.fraction { ProgressView(value:value) } else { ProgressView().progressViewStyle(.linear) }
+            if let value = store.loading?.fraction ?? progress.fraction { ProgressView(value:value) } else { ProgressView().progressViewStyle(.linear) }
             HStack {
                 if let sample = progress.latest {
                     Text(tr:"\(sample.left.formatted()) left")
@@ -46,7 +46,7 @@ struct ShaderDashboard: View {
     var body: some View {
         let q = store.shaders
         PageView(title:"Shaders",detail:"New games compile these on first run. Playing gets smoother once they finish.") {
-            if store.waiting { Button(tr("Skip Waiting")) { store.waiting = false }.glassButton() }
+            if store.waiting { Button(tr("Skip Waiting")) { store.skipWaiting() }.glassButton() }
         } content: {
             if store.tracking && q.latest != nil { HStack {
                 Figure(name:store.shaderTitle.lowercased(),value:q.percent)
@@ -59,9 +59,12 @@ struct ShaderDashboard: View {
                 Figure(name:"on this Mac",value:cache.size)
                 Figure(name:"built again only after an update",value:"Ready")
             }.padding(.top,18) }
-            if store.tracking && !store.missing { ProgressView(value:q.fraction).progressViewStyle(.linear).padding(.top,16) }
+            if store.tracking && !store.missing { ProgressView(value:store.loading?.fraction ?? q.fraction).progressViewStyle(.linear).padding(.top,16) }
             Note(info)
             Heading("Options","slider.horizontal.3")
+            Row(title:"Load every shader first",detail:"Takes about 20 minutes and 4 GB, only once. New places then stutter less") {
+                Toggle(tr("Load"),isOn:Binding(get:{store.library.loadsEveryShader != false},set:{store.library.loadsEveryShader = $0 ? nil:false})).toggleStyle(.switch).disabled(store.locked)
+            }
             Row(title:"Wait for shaders",detail:"Shows a small panel until the queue is empty. You can skip it") {
                 Toggle(tr("Wait"),isOn:Binding(get:{store.library.waitsForQueue},set:{store.library.waitForShaders=$0})).toggleStyle(.switch).disabled(store.locked)
             }

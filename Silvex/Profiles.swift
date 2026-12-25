@@ -46,7 +46,7 @@ struct Graphics: Codable, Equatable {
     var crowds: Int?
     // Nil is Silvex's choice: Smart where the GPU has it.
     var method: FrameMethod?
-    // Fixes for the picture. They cost frames, so they are off unless turned on.
+    // Fixes for the picture. They cost frames, so they are off unless turned on. A Mac without a fan has them on.
     var steadyEdges: Bool?
     var smoothLight: Bool?
     var smoothGlass: Bool?
@@ -58,21 +58,32 @@ struct Graphics: Codable, Equatable {
     var richPlants: Bool?
     var richLight: Bool?
     var making: FrameMethod { method ?? .flow }
-    var touched: Bool { method != nil || [steadyEdges,smoothLight,smoothGlass].contains(true) || [screenBlur,darkCorners,heatHaze].contains(false) || richPlants == true || richLight == true }
-    static let rates = [20,24,30,40,60]
+    /// An M5 without a fan holds about 12 rendered frames once it is warm. Four frames shown for each look smoother there
+    /// than two, and a limit of 15 fills a 60 Hz screen exactly and leaves the sound its time.
+    static var easy = Hardware.fanless && FrameMethod.own
+    var usualFrames: Int { Self.easy ? 4 : 2 }
+    var finished: Bool { Self.easy && fg }
+    var edges: Bool { steadyEdges ?? finished }
+    var light: Bool { smoothLight ?? finished }
+    var glass: Bool { smoothGlass ?? finished }
+    var touched: Bool { method != nil || edges != finished || light != finished || glass != finished || [screenBlur,darkCorners,heatHaze].contains(false) || richPlants == true || richLight == true }
+    static let rates = [15,20,24,30,40,60]
     // The most frames the game renders each second. 0 leaves it to the preset.
     var pacing: Int { presentHz.flatMap { Self.rates.contains($0) ? $0 : nil } ?? 0 }
-    var frames: Int { fg ? min(4,max(2, multiplier ?? 2)) : 1 }
+    var frames: Int { fg ? min(4,max(2, multiplier ?? usualFrames)) : 1 }
     var motion: String {
         guard pacing != 0 else { return frames == 1 ? "Only rendered frames" : "\(frames - 1) generated for each rendered frame" }
         return frames == 1 ? "Up to \(pacing) FPS" : "\(pacing) rendered, up to \(pacing * frames) FPS shown"
     }
     mutating func generate(_ count:Int) {
         generation = count > 1
-        multiplier = count > 1 ? count : nil
+        multiplier = count > 1 && count != usualFrames ? count : nil
     }
     var base: Preset { .find(preset) }
-    var percent: Int { min(most, max(40, scale ?? base.scale)) }
+    /// Balanced on a Mac without a fan. The CPU holds the frame back there, so a finer picture costs nothing measurable:
+    /// 50 % with less sharpening keeps hair and leaves free of speckles.
+    var finer: Bool { finished && base.id == 7 }
+    var percent: Int { min(most, max(40, scale ?? (finer ? 50 : base.scale))) }
     /// The game stops itself at the start when the picture it renders does not fit the memory it sets aside.
     /// Measured: about 1280 × 720 fits, and 1184 × 672 with Ultra water. The launcher holds the same limits.
     var most: Int {
@@ -82,7 +93,7 @@ struct Graphics: Codable, Equatable {
         case .hd: return waterLevel == 2 ? 92 : 100
         }
     }
-    var sharpen: Int { min(100,max(0, sharpness ?? ([4,7,10].contains(base.id) ? 35 : base.id == 5 ? 25 : base.id == 6 ? 40 : base.id >= 8 ? 30 : 0))) }
+    var sharpen: Int { min(100,max(0, sharpness ?? (finer ? 20 : [4,7,10].contains(base.id) ? 35 : base.id == 5 ? 25 : base.id == 6 ? 40 : base.id >= 8 ? 30 : 0))) }
     var render: String {
         let pixels = { (n: Int) in min(n / 16, Int((Double(n * percent) / 1600).rounded())) * 16 }
         return "\(pixels(output.width)) × \(pixels(output.rawValue))"
@@ -110,7 +121,7 @@ struct Graphics: Codable, Equatable {
     var trafficPercent: Int { min(150,max(0,traffic ?? world.1)) }
     var crowdPercent: Int { min(150,max(0,crowds ?? world.2)) }
     /// The rate the launcher settles on when the frame rate is on Auto. Nil is the game's own 30.
-    func resolvedRate(fanless: Bool = Hardware.fanless) -> Int? { pacing != 0 ? pacing : base.id == 10 ? 30 : fg && fanless ? 20 : nil }
+    func resolvedRate(fanless: Bool = Hardware.fanless) -> Int? { pacing != 0 ? pacing : base.id == 10 ? 30 : fg && fanless ? (frames == 4 ? 15 : 20) : nil }
     var custom: Bool { output != (base.full ? .full : .hd) || scale != nil || sharpness != nil || generation != nil || multiplier != nil || extraDetail == true || lightWorld == true || pacing != 0 || sharpScreen == false || water != nil || viewDistance != nil || traffic != nil || crowds != nil || touched }
     static func auto(chip: String = Hardware.chip, memory: Int = Hardware.memory, modern: Bool = modern) -> Self {
         let id = Preset.recommend(chip:chip, memory:memory, modern:modern)
@@ -121,7 +132,7 @@ struct Graphics: Codable, Equatable {
                    "SILVEX_FG":fg ? "1":"0"]
         if fg { env["SILVEX_FG_MULTIPLIER"] = String(frames) }
         if fg, let method { env["SILVEX_FG_METHOD"] = method.rawValue }
-        for (name,on) in [("STEADY_EDGES",steadyEdges),("SMOOTH_LIGHT",smoothLight),("SMOOTH_GLASS",smoothGlass)] where on == true {
+        for (name,on) in [("STEADY_EDGES",edges),("SMOOTH_LIGHT",light),("SMOOTH_GLASS",glass)] where on {
             env["SILVEX_\(name)"] = "1"
         }
         for (name,on) in [("SCREEN_BLUR",screenBlur),("DARK_CORNERS",darkCorners),("HEAT_HAZE",heatHaze)] where on == false {
@@ -160,6 +171,9 @@ struct InputSettings: Codable {
     var enabled = true
     var unified = false
     var rumble = false
+    var prompts: String? // Which buttons the game draws. Nil follows the device used last.
+    static let pictures = [("auto","Automatic"),("xbox","Xbox"),("playstation","PlayStation"),("keyboard","Keyboard")]
+    var picture: String { enabled ? Self.pictures.first { $0.0 == prompts }?.0 ?? "auto" : "keyboard" }
     var zone = 15
     var gain = 100
     var sound = false // Kept to read 2.x libraries. The launcher always prioritizes audio.
@@ -173,6 +187,7 @@ struct InputSettings: Codable {
     }
     var environment: [String:String] {
         [
+            "WINMAC_PROMPTS":picture,
             "WINMAC_HOST_PADS":enabled ? "1":"0", "WINMAC_PAD_REARM":"1",
             "WINMAC_ONE_PAD":unified && enabled ? "1":"0", "WINMAC_PAD_RUMBLE":rumble && enabled ? "1":"0",
             "WINMAC_STICK_DEADZONE":String(Double(min(40,max(0,zone)))/100),

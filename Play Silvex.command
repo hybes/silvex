@@ -1,6 +1,6 @@
 #!/bin/zsh -f
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Portable launcher for a separately installed, patched WinMac checkout.
+# Portable launcher for a separately installed, patched engine.
 set -eu
 setopt pipefail
 umask 077
@@ -154,19 +154,19 @@ preset() {
   export WINMAC_AUDIO_PRIORITY="${WINMAC_AUDIO_PRIORITY:-1}" WINMAC_APU_ASYNC="${WINMAC_APU_ASYNC:-1}" WINMAC_DSP_ASYNC="${WINMAC_DSP_ASYNC:-1}"
   # The window's picture is drawn at the output's own width, not at the display's points.
   if [[ "$output" == 1920x1080 ]]; then export SILVEX_DRAWABLE_WIDTH=1920; else unset SILVEX_DRAWABLE_WIDTH; fi
-  export SILVEX_TITLE='Silvex by @zidhuxd'
+  export SILVEX_TITLE='Silvex Game'
   # The borderless window of earlier engines does not count as full screen for macOS. Use its own where the
   # engine has it. Game Mode also needs an app macOS knows as a game, or Xcode's gamepolicyctl (below).
   if [[ "${SILVEX_FULLSCREEN:-0}" == 1 ]] &&
      LC_ALL=C /usr/bin/grep -aqF 'SILVEX_GAME_MODE' "$engine/target/metal/x86_64-unix/winmac_metal.so" 2>/dev/null; then
     export SILVEX_GAME_MODE=1 SILVEX_FULLSCREEN=0
   fi
-  # Old texture levels stay at the 320 MB of WinMac's own 16gb set. At 0, this engine reads them again and gets slower.
+  # Old texture levels stay at the 320 MB of the engine's own 16gb set. At 0, this engine reads them again and gets slower.
   export WINMAC_METAL_GOVERNOR=1 WINMAC_METAL_FPS_OVERLAY="${WINMAC_METAL_FPS_OVERLAY:-1}"
   print -r -- "$choice  output=$output  scale=$scale  $quality  $fx  FG=$fg  sharpness=${WINMAC_METALFX_SHARPNESS:-auto}"
 }
 
-# The WinMac 1.3 engine draws the game's own Series S picture, so a preset only chooses how many
+# The 1.3 engine draws the game's own Series S picture, so a preset only chooses how many
 # pixels are rendered, how far the world is drawn and how many frames are shown.
 preset_next() {
   local choice=$1 scale fg=2 draw=0.70 traffic=0.50 crowd=0.50 rate=0 hd=1 water=0 name value
@@ -275,9 +275,12 @@ preset_next() {
     0) # A MacBook Air has no fan. Rendering all it can heats it within minutes, and then it slows to
        # half. Half of the frames are generated, so a rate it can hold looks smoother than one it cannot.
        if (( fg > 1 )) && [[ "$(/usr/sbin/sysctl -n hw.model 2>/dev/null)" == *Air* ||
-            "$(/usr/sbin/system_profiler SPHardwareDataType 2>/dev/null)" == *'Model Name: MacBook Air'* ]]; then rate=20; fi
+            "$(/usr/sbin/system_profiler SPHardwareDataType 2>/dev/null)" == *'Model Name: MacBook Air'* ]]; then
+         # Four frames shown for each rendered one fill a 60 Hz screen at 15, with some rest for a warm Mac.
+         if (( fg == 4 )); then rate=15; else rate=20; fi
+       fi
        if [[ "$choice" == 10 ]]; then rate=30; fi ;;
-    20|24|30|40|60) ;;
+    15|20|24|30|40|60) ;;
     *) fail 'Invalid frame rate.' ;;
   esac
   if [[ -n "${SILVEX_SHARP:-}" ]]; then
@@ -317,11 +320,15 @@ preset_next() {
   export WINMAC_METALFX_TEMPORAL_CLAMP="${WINMAC_METALFX_TEMPORAL_CLAMP:-1}"
   # Keyboard and controller are one player.
   export WINMAC_ONE_PAD=1
+  # Which buttons the game draws: auto follows the device used last. Without this the engine always draws keys.
+  case "${WINMAC_PROMPTS:=auto}" in auto|xbox|playstation|keyboard) export WINMAC_PROMPTS ;; *) fail 'Invalid button picture setting.' ;; esac
   local cushion=${SILVEX_AUDIO_CUSHION_MS:-60}
   [[ "$cushion" == 0 || "$cushion" == [1-9][0-9] || "$cushion" == 100 ]] || fail 'Invalid audio buffer.'
   export WINMAC_AUDIO_CUSHION_MS="$cushion"
+  # The sound is mixed by its own real-time thread, not by whichever job thread is free: on a warm Mac those are slow.
+  export WINMAC_MIXER_DIRECT="${WINMAC_MIXER_DIRECT:-1}"
   # The game is an app of its own, with Silvex's icon. macOS turns Game Mode on for it in full screen.
-  export SILVEX_TITLE='Silvex by @zidhuxd' WINMAC_APP=1 WINMAC_APP_NAME='Silvex Game' SILVEX_GAME_MODE="${SILVEX_FULLSCREEN:-0}"
+  export SILVEX_TITLE='Silvex Game' WINMAC_APP=1 WINMAC_APP_NAME='Silvex Game' SILVEX_GAME_MODE="${SILVEX_FULLSCREEN:-0}"
   if [[ -f "$here/Silvex.icns" ]]; then export WINMAC_APP_ICON="$here/Silvex.icns"; fi
   export WINMAC_SUPPORT_DIR="${WINMAC_SUPPORT_DIR:-$HOME/Library/Application Support/Silvex}"
   export WINMAC_SKIP_LAUNCHER_BUILD=1
@@ -354,6 +361,12 @@ bring_saves() {
   local old="${engine:h}/WinMac-1.2/target/wineprefix-play" saves
   saves=$(if [[ -d "$old" && ! -L "$old" ]]; then export WINEPREFIX="$old"; fi; ./tools/macos/saves-folder.sh prepare) ||
     fail 'Could not prepare your saves. Nothing was changed. Free some disk space, then try again.'
+  # An engine folder somebody chose in an earlier Silvex: its saves come in once too.
+  old="${SILVEX_OLD_ENGINE:-}/target/wineprefix-play"
+  if [[ "${SILVEX_OLD_ENGINE:-}" == /* && -d "$old" && ! -L "$old" ]]; then
+    WINEPREFIX="$old" ./tools/macos/saves-folder.sh prepare >/dev/null ||
+      fail 'Could not copy your earlier saves. Nothing was changed. Free some disk space, then try again.'
+  fi
   write_buttons "$saves/controls.ini"
 }
 
@@ -373,12 +386,12 @@ public_choice() {
 # Every file the seven patches touch is compared with what they should make of it. Nothing is changed.
 check_source() {
   [[ -f "$engine/.winmac-root" && -x "$engine/tools/macos/repro-native.sh" ]] ||
-    fail 'Missing WinMac-16GB. Follow the README or set WINMAC_ROOT to its directory.'
+    fail 'The engine is missing. Open Setup in Silvex to install it.'
   # The ready-built engine is checked as one archive when it is installed, and needs no Git.
   [[ ! -f "$engine/.silvex-prebuilt" ]] && (( ! next )) || return 0
   git --version >/dev/null 2>&1 || fail "Git is missing. Run xcode-select --install, then try again."
   [[ $(git -C "$engine" rev-parse HEAD 2>/dev/null) == "$base" ]] ||
-    fail 'This launcher expects the WinMac commit in the README. Use a separate checkout.'
+    fail 'This launcher needs the engine that comes with Silvex. Open Setup to install it.'
   local scratch
   scratch=$(mktemp -d "${TMPDIR:-/tmp}/silvex-check.XXXXXXXX") || fail 'Could not make a temporary folder. Free some disk space, then try again.'
   { stack_scan "$engine" "$scratch" || stack_state=error } always { /bin/rm -rf -- "$scratch" }
@@ -386,11 +399,11 @@ check_source() {
     current) ;;
     earlier)
       # From the shader cache patch on, an earlier source still plays. Before it, some Macs stop at a black screen.
-      (( stack_was >= 3 || stack_was == 1 )) || fail 'Update WinMac in Setup before playing. For a manual install, see docs/manual-setup.md.'
-      print 'This engine has the patches of an earlier Silvex. It still plays. Update WinMac in Setup for steadier frames.' ;;
+      (( stack_was >= 3 || stack_was == 1 )) || fail 'Update the engine in Setup before playing. For a manual install, see docs/manual-setup.md.'
+      print 'This engine has the patches of an earlier Silvex. It still plays. Update it in Setup for steadier frames.' ;;
     legacy)
       [[ "${SILVEX_FULLSCREEN:-0}" != 1 ]] ||
-        fail 'Use Setup to install WinMac 1.2 with fullscreen, or disable Fullscreen.'
+        fail 'Use Setup to install the engine with fullscreen, or disable Fullscreen.'
       print 'Legacy patch detected. Use G to toggle DRIVE. H and F11 require setup 1.2.' ;;
     partial)
       # The keyboard patch alone was enough for the first release, and its builds still play.
@@ -399,9 +412,9 @@ check_source() {
         return 0
       fi
       fail "Not all patches are applied. Still missing, in this order: $stack_missing. See docs/manual-setup.md." ;;
-    stock) fail 'WinMac has no Silvex patches yet. Apply them in the order in docs/manual-setup.md.' ;;
-    error) fail 'Could not read the WinMac source. Check that its Git folder is complete.' ;;
-    *) fail 'The WinMac source differs from the patches in this release. Undo your edits or use a separate checkout.' ;;
+    stock) fail 'The engine has no Silvex patches yet. Apply them in the order in docs/manual-setup.md.' ;;
+    error) fail 'Could not read the engine source. Check that its Git folder is complete.' ;;
+    *) fail 'The engine source differs from the patches in this release. Undo your edits or use a separate checkout.' ;;
   esac
 }
 
@@ -423,17 +436,17 @@ check_runtime() {
   fi
   /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null || fail 'Rosetta is missing. Run softwareupdate --install-rosetta, then try again.'
   if [[ "${SILVEX_PRESENT_HZ:-0}" != 0 || -e "$engine/.silvex-timing" ]]; then
-    has metal/x86_64-unix/winmac_metal.so SILVEX_PRESENT_HZ || fail 'Update WinMac in Setup or disable frame pacing.'
+    has metal/x86_64-unix/winmac_metal.so SILVEX_PRESENT_HZ || fail 'Update the engine in Setup or disable frame pacing.'
   fi
   # A patched source with an older build plays the older build. Say so before the game opens.
   if [[ "${stack_state:-}" == current ]]; then
     has metal/x86_64-unix/winmac_metal.so silvex.samples && has metal/x86_64-unix/winmac_metal.so SILVEX_BINARY_ARCHIVE ||
-      fail 'Your Metal bridge is older than the patches. Rebuild WinMac in Setup, or run setup.sh again.'
+      fail 'Your Metal bridge is older than the patches. Rebuild the engine in Setup, or run setup.sh again.'
     has wine-cx/lib/wine/x86_64-unix/winecoreaudio.so SILVEX_AUDIO_CUSHION_MS && has wine-cx/lib/wine/x86_64-unix/ntdll.so SILVEX_WAIT_YIELD ||
-      fail 'Wine was built before audio.patch, so the sound would break. Rebuild WinMac in Setup, or run setup.sh again.'
+      fail 'Wine was built before audio.patch, so the sound would break. Rebuild the engine in Setup, or run setup.sh again.'
   elif [[ -f "$engine/.silvex-prebuilt" || ( "${stack_state:-}" == earlier && ${stack_was:-0} -ge 3 ) ]]; then
     has metal/x86_64-unix/winmac_metal.so SILVEX_BINARY_ARCHIVE ||
-      fail 'Your Metal bridge is out of date. Rebuild WinMac in Setup or follow the manual upgrade guide.'
+      fail 'Your Metal bridge is out of date. Rebuild the engine in Setup or follow the manual upgrade guide.'
   fi
 }
 
@@ -441,7 +454,7 @@ case "${1:-}" in
   --check-runtime)
     check_source
     check_runtime
-    print 'WinMac runtime and keyboard patch checked.'
+    print 'Engine runtime and keyboard patch checked.'
     exit 0 ;;
   --controls) if (( next )); then controls_next; else controls; fi; exit 0 ;;
   --check)
@@ -464,7 +477,7 @@ if [[ $# == 0 && -t 0 && -t 2 && -z "${NO_COLOR:-}" && "${TERM:-dumb}" != dumb &
   printf '\033[1;38;5;86m  SILVEX   ·   PRESET %s\033[0m\n' "$choice"
   print 'Use only trusted files from a game you own. Wine can access your files.'
 else
-  print 'WinMac WASD  /  Apple Silicon'
+  print 'Silvex  /  Apple Silicon'
   print 'Purchase your own game. Only use local files you trust and have permission to use.'
   print 'This launcher uses upstream Wine. It does not isolate applications from your files.'
   if (( next )); then smooth='864 x 480 '; else smooth='960 x 544 '; fi
@@ -492,6 +505,37 @@ if (( next )); then preset_next "$choice"; else preset "$choice"; fi
 check_source
 check_runtime
 exe=${2:-}
+# Lines for the app: SILVEX_PREPARING <made> <of>. A file named .skip-shaders in the cache folder ends it early.
+every_shader() {
+  local cache=${WINMAC_METAL_CACHE:-} mark line loader skip rc=0 now=0 far=0
+  [[ "$cache" == /* ]] || return 0
+  mark="$cache/.every-shader-$(<"$engine/.silvex-prebuilt")" 2>/dev/null || return 0
+  [[ ! -e "$mark" ]] || return 0
+  # About 4 GB on a new installation, and the game needs room of its own.
+  if (( ${SILVEX_FREE_KB:-$(/bin/df -k "$engine" | /usr/bin/awk 'END {print $4}')} < 8000000 )); then
+    print 'Less than 8 GB is free, so shaders are made as the game needs them.'; return 0
+  fi
+  /bin/mkdir -p "$cache"; skip="$cache/.skip-shaders"; /bin/rm -f -- "$skip"
+  loader=$( { print -r -- "$engine" | /usr/bin/sed 's/[][\.*^$+?(){}|]/\\&/g'; } )
+  print 'SILVEX_PREPARING 0 1'
+  ( while sleep 1 && kill -0 $$ 2>/dev/null; do
+      [[ -e "$skip" ]] || continue
+      /usr/bin/pkill -TERM -f "^$loader/.*translate --cache --pipelines" && /bin/rm -f -- "$skip"
+    done ) &
+  local watch=$!
+  WINMAC_PREWARM=pipelines WINMAC_PREWARM_WINDOW=0 ./tools/macos/repro-native.sh "$exe" 2>&1 | while IFS= read -r line; do
+    # First each shader is translated, then the Mac builds it. Both are one bar, in thousandths, that never moves back.
+    if [[ "$line" =~ ': ([0-9]+) of ([0-9]+) containers' ]] && (( match[2] > 0 )); then now=$(( match[1] * 400 / match[2] ))
+    elif [[ "$line" =~ ': ([0-9]+) of ([0-9]+) pipelines to make' ]] && (( match[2] > 0 )); then now=$(( 400 + match[1] * 599 / match[2] ))
+    elif [[ "$line" == 'Metal pipelines: '* ]]; then print -r -- "$line"; continue
+    else continue; fi
+    if (( now > far && now < 1000 )); then far=$now; print "SILVEX_PREPARING $far 1000"; fi
+  done || rc=$?
+  kill $watch 2>/dev/null || true
+  /bin/rm -f -- "$skip"
+  if (( rc == 0 )); then : > "$mark"; else print 'The rest of the shaders are made as the game needs them.'; fi
+  print 'SILVEX_PREPARING 1 1'
+}
 if [[ -z "$exe" ]]; then
   exe=$(/usr/bin/osascript <<'PICK'
 try
@@ -515,7 +559,9 @@ if (( next )); then
   bring_saves
   # Pipelines the last sessions needed are made before the game starts, not while it plays. On a first
   # start there are none yet.
-  if [[ "${SILVEX_PREPARE:-1}" == 1 ]]; then
+  # "all" makes every pipeline the game lists, once for each engine. An interrupted one goes on where it stopped.
+  if [[ "${SILVEX_PREPARE:-1}" == all ]]; then every_shader; fi
+  if [[ "${SILVEX_PREPARE:-1}" != 0 ]]; then
     WINMAC_PREWARM=recent WINMAC_PREWARM_WINDOW=0 ./tools/macos/repro-native.sh "$exe" || print 'Shaders are prepared as the game starts.'
   fi
 else

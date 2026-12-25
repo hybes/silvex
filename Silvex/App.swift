@@ -133,7 +133,7 @@ import Combine
                 store.page = .setup
                 store.setupProgress = SetupProgress(phase:.wine,title:"Compiling Wine",elapsed:535,quiet:1,completed:3191,total:5189,estimate:164)
                 store.installing = true
-                store.busy = "Setting up WinMac…"
+                store.busy = "Setting up the engine…"
             }
             if args[2] == "installing" {
                 store.page = .setup

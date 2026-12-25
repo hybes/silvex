@@ -56,9 +56,9 @@ struct GraphicsPanel: View {
     }
     @ViewBuilder private var fixes:some View {
         Heading("Picture fixes","wand.and.stars")
-        option("Steady edges","Stops railings, wires and window bars from blinking",\.steadyEdges,usual:false)
-        option("Smooth light and shade","Clears dots on walls and grain in the shade under cars",\.smoothLight,usual:false)
-        option("Smooth glass","Softens blocky reflections on car windows",\.smoothGlass,usual:false)
+        option("Steady edges","Stops railings, wires and window bars from blinking",\.steadyEdges,usual:store.library.graphics.finished)
+        option("Smooth light and shade","Clears dots on walls and grain in the shade under cars",\.smoothLight,usual:store.library.graphics.finished)
+        option("Smooth glass","Softens blocky reflections on car windows",\.smoothGlass,usual:store.library.graphics.finished)
         Heading("Screen effects","camera.filters")
         option("Background blur","The soft background in cutscenes and when you aim",\.screenBlur)
         option("Dark corners","The darker edges the game draws around the picture",\.darkCorners)

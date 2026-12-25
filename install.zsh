@@ -1,6 +1,6 @@
 #!/bin/zsh -f
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Build a private copy of WinMac. This script never accepts or runs a game.
+# Build a private copy of the engine. This script never accepts or runs a game.
 set -euo pipefail
 umask 077
 here=${0:A:h}
@@ -18,7 +18,7 @@ step "Checking this Mac"
 [[ $(uname -m) == arm64 && ${$(sw_vers -productVersion)%%.*} -ge 15 ]] || fail 'Use Apple Silicon with macOS 15 or later.'
 xcode-select -p >/dev/null 2>&1 || need tools 'Install the Command Line Tools, then retry setup.'
 for dir in "${parent:h}" "$parent" "$root" "$HOME/Library/Caches/silvex-wine-12"; do
-  [[ ! -L "$dir" ]] || fail 'A setup folder is a symbolic link. Choose a separate WinMac installation.'
+  [[ ! -L "$dir" ]] || fail 'A setup folder is a symbolic link. Move the Engines folder aside, then try again.'
 done
 mkdir -p "$parent"
 zmodload zsh/system
@@ -28,7 +28,7 @@ lock="$parent/.setup-12.lock"
 zsystem flock -t 0 -f fd "$lock" || fail 'Another Silvex setup is already running.'
 if [[ -e "$root" ]]; then
   [[ -d "$root/.git" && ! -L "$root/.git" && -f "$root/.silvex-managed" && ! -L "$root/target" &&
-     $(git -C "$root" rev-parse HEAD) == "$pin" ]] || fail 'Unexpected installation in Engines/WinMac-1.2. Move it aside or choose a separate installation.'
+     $(git -C "$root" rev-parse HEAD) == "$pin" ]] || fail 'Unexpected files in the Engines folder. Move it aside, then try again.'
 fi
 if [[ ${1:-} != --prepare ]]; then
   arch -x86_64 /usr/bin/true 2>/dev/null || need rosetta 'Install Rosetta from Apple, then retry setup.'
@@ -43,12 +43,12 @@ if [[ ${1:-} != --prepare ]]; then
   fi
 fi
 if [[ ! -e "$root" ]]; then
-  step "Downloading WinMac"
+  step "Downloading the engine"
   tmp=$(mktemp -d "$parent/.stage.XXXXXXXX")
   trap 'if [[ -n ${tmp:-} && -d $tmp ]]; then /bin/rm -rf -- "$tmp"; fi' EXIT
   git init --quiet "$tmp"
   git -C "$tmp" fetch --quiet --depth=1 https://github.com/Dhwaj1108/WinMac-16GB.git "$pin" ||
-    fail 'Could not download the pinned WinMac source from GitHub. Check your connection and retry.'
+    fail 'Could not download the engine source from GitHub. Check your connection and retry.'
   git -C "$tmp" checkout --quiet --detach "$pin"
   step "Applying controls and graphics patches"
   git -C "$tmp" apply --whitespace=error "$here/managed.patch"
@@ -60,12 +60,12 @@ if [[ ! -e "$root" ]]; then
 fi
 # Rebuild the expected source from the pin on every retry. A source an earlier Silvex left behind is
 # updated in place, so Wine, saves and finished shaders stay. Anything else is never overwritten.
-step "Verifying WinMac source"
+step "Verifying the engine source"
 scratch=$(mktemp -d "$parent/.verify.XXXXXXXX")
 trap '/bin/rm -rf -- "${scratch:-}"; if [[ -n ${tmp:-} && -d $tmp ]]; then /bin/rm -rf -- "$tmp"; fi' EXIT
-stack_scan "$root" "$scratch/before" || fail 'Could not read the WinMac source.'
-changed='WinMac source changed. Move Engines/WinMac-1.2 aside before reinstalling.'
-# What Silvex changes in WinMac beside the seven patches.
+stack_scan "$root" "$scratch/before" || fail 'Could not read the engine source.'
+changed='Engine source changed. Move the Engines folder aside before reinstalling.'
+# What Silvex changes in the engine beside the seven patches.
 (
   export GIT_INDEX_FILE="$scratch/rest"
   git -C "$root" read-tree "$pin"

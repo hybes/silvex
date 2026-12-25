@@ -22,11 +22,11 @@ struct PerformanceView: View {
         }
         if store.missing { return "Shader data is unavailable. Check the engine in Setup." }
         if live { return store.sample == nil ? "Waiting for the first frames." : "Start the test, then go back to the game and play a route you can repeat." }
-        if let last = latest { return last.observation }
+        if let last = latest { return last.engine == store.engineBuild ? last.observation : "This run is from an older engine. Test again to compare." }
         return "Play first, then start a test here and go back to the game."
     }
     private func outcome(_ run:RunReport) -> String {
-        run.hot ? "Mac was hot" : run.memory ? "Low memory" : run.generated || run.profile.fg ? "Generated frames" : run.cleanTarget ? "Reached 35" : "Below 35"
+        run.hot ? "Mac was hot" : run.memory ? "Low memory" : run.limit != nil ? (run.reached ? "Held its limit" : "Below its limit") : run.generated || run.profile.fg ? "Generated frames" : run.cleanTarget ? "Reached 35" : "Below 35"
     }
     var body:some View {
         PageView(title:"Benchmark",detail:"Counts the frames your Mac really renders. Results vary by scene and heat.") {

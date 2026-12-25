@@ -11,13 +11,13 @@ enum SetupPhase: Int, CaseIterable {
         case .libraries: return "Libraries"
         case .wine: return "Wine"
         case .graphics: return "Apple GPU"
-        case .engine: return "WinMac"
+        case .engine: return "Engine"
         case .verify: return "Verify"
         }
     }
     var note: String {
         switch self {
-        case .prepare: return "Checking tools and preparing a separate WinMac installation."
+        case .prepare: return "Checking tools and preparing a separate engine folder."
         case .libraries: return "These libraries let Wine work with graphics, text and controllers."
         case .wine: return "The first Wine build is usually the longest step. It can take about 30 minutes."
         case .graphics: return "Adding the graphics framework from Apple’s Game Porting Toolkit."
@@ -47,7 +47,7 @@ extension SetupPhase {
         guard packed else { return note }
         switch self {
         case .prepare, .libraries: return "Making sure the engine inside Silvex is complete."
-        case .wine: return "Copying Wine and WinMac to your Silvex folder."
+        case .wine: return "Copying the engine to your Silvex folder."
         case .graphics: return note
         case .engine: return "Wine sets up its Windows folder once. This can take a minute."
         case .verify: return "Checking that everything is in place before you play."
@@ -157,7 +157,7 @@ final class SetupReader {
         case "Building libraries": phase = .libraries
         case "Building Wine", "Updating Wine": phase = .wine
         case "Preparing Apple graphics": phase = .graphics
-        case "Building WinMac", "Building the Metal bridge": phase = .engine
+        case "Building the engine", "Building the Metal bridge": phase = .engine
         case "Checking the finished build": phase = .verify
         default: phase = .prepare
         }

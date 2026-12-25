@@ -19,7 +19,7 @@ enum Page: String, CaseIterable {
 
 // Drain both output streams, retaining only the last diagnostic and real sample lines.
 enum Session {
-    static func run(_ job: Job, output: (String) -> Void = { _ in }, queue: @escaping (ShaderTick) -> Void = { _ in }, sample: @escaping (Sample) -> Void) throws {
+    static func run(_ job: Job, output: (String) -> Void = { _ in }, queue: @escaping (ShaderTick) -> Void = { _ in }, load: @escaping (ShaderLoad) -> Void = { _ in }, sample: @escaping (Sample) -> Void) throws {
         let task = job.process()
         let pipe = Pipe()
         task.standardOutput = pipe
@@ -37,9 +37,11 @@ enum Session {
             output(text)
             let tick = ShaderTick.read(text)
             if let tick { queue(tick) }
+            let step = ShaderLoad.read(text)
+            if let step { load(step) }
             if text.contains("unhandled exception") { crashed = true }
             if let value = Sample.read(text) { sample(value) }
-            else if tick == nil && !text.isEmpty && !log(text) {
+            else if tick == nil && step == nil && !text.isEmpty && !log(text) {
                 last = String(text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(220).map(Character.init))
             }
         }
@@ -57,7 +59,7 @@ enum Session {
         task.waitUntilExit()
         if task.terminationStatus != 0 {
             if crashed { throw Problem("The game stopped unexpectedly. If this keeps happening, choose Automatic in Graphics, then change one setting at a time.") }
-            throw Problem(last.isEmpty ? "WinMac exited with code \(task.terminationStatus). Check your installation." : last)
+            throw Problem(last.isEmpty ? "The engine exited with code \(task.terminationStatus). Check your installation." : Library.plain(last))
         }
     }
 }
@@ -155,7 +157,7 @@ enum Session {
                          gpu:gpu,measuringShaders:!missing && shaders.latest != nil)
         if benchmark.complete {
             measuring = false
-            if let config = testedGraphics, let result = RunReport(benchmark,profile:config) {
+            if let config = testedGraphics, let result = RunReport(benchmark,profile:config,engine:engineBuild) {
                 library.edit { $0.results = Array(([result] + ($0.results ?? [])).prefix(6)) }
             }
         }
@@ -174,30 +176,40 @@ enum Session {
     /// What setup still needs. Nil until the first check finishes.
     @Published var absent: Set<Requirement>?
     @Published var packed = PackedEngine.usable() != nil
+    /// The engine installs by itself once, as soon as nothing is missing. After a problem the button does it.
+    var startedByItself = false
     @Published var setupProgress = SetupProgress()
     @Published var showSetupPanel = false
     var setupID = UUID()
     private var launchStart = Date.distantPast
     @Published var launchSeconds = 0
+    /// Every shader is being made before the game starts. Nil when that is over, or was done before.
+    @Published var loading: ShaderLoad?
     var launchNote: String {
+        if loading != nil { return "Loading every shader. About 20 minutes, only once." }
         if sample != nil { return "Frames detected. Waiting for the shader queue." }
-        if launchSeconds >= 30 { return "First launch can take a few minutes while WinMac builds components." }
-        return "Starting WinMac. Waiting for the first frame."
+        if launchSeconds >= 30 { return "First launch can take a few minutes while the engine builds components." }
+        return "Starting the engine. Waiting for the first frame."
     }
     func skipAutoPlay() {
         autoPlay = false
         pendingGame = nil
     }
     @Published var toolkit: URL?
+    static func isOwn(_ engine: String) -> Bool {
+        let path = URL(fileURLWithPath:engine).standardizedFileURL.path
+        return ![Installer.root,Installer.previous].contains { $0.standardizedFileURL.path == path }
+    }
     private var scanDate = Date.distantPast
     private var sessionID = UUID()
     private var queueDate = Date.distantPast
     private var scanID = UUID()
     var shaderTitle: String {
+        if loading != nil { return "Loading every shader" }
         if missing { return "Queue data unavailable" }
         if shaders.settled { return "Queue clear" }
         if let last = shaders.latest { return last.left > 0 ? "Compiling shaders" : "Checking the queue" }
-        return tracking ? "Waiting for WinMac" : "No session running"
+        return tracking ? "Waiting for the engine" : "No session running"
     }
     private var memoryWatch: DispatchSourceMemoryPressure?
     private var memoryConstrained = false
@@ -221,7 +233,7 @@ enum Session {
         let old = text.trimmingCharacters(in:.whitespacesAndNewlines)
         return new == old ? nil : new
     }
-    /// WinMac 1.3 has its own key editor, pad options and shared keyboard and pad.
+    /// The included engine has its own key editor, pad options and shared keyboard and pad.
     var modernEngine: Bool {
         if isPreview { return true }
         return game?.linked != true && !library.engine.isEmpty && FileManager.default.fileExists(atPath:library.engine + "/.silvex-next")
@@ -239,17 +251,18 @@ enum Session {
             if let latest = shaders.latest, latest.left > 0 {
                 return "Compiling shaders · \(shaders.percent) · \(latest.left) left"
             }
-            if missing { return "WinMac running · Queue data unavailable" }
+            if let loading { return "Loading every shader · \(Int(loading.fraction * 100))%" }
+            if missing { return "Engine running · Queue data unavailable" }
             if shaders.latest == nil && sample == nil {
-                return "Starting WinMac · \(SetupProgress.clock(launchSeconds))"
+                return "Starting the engine · \(SetupProgress.clock(launchSeconds))"
             }
-            if shaders.settled { return "WinMac running · Shader queue clear" }
+            if shaders.settled { return "Engine running · Shader queue clear" }
         }
         if !busy.isEmpty { return busy }
         if !status.isEmpty { return status }
         if game == nil { return "Bring a game you own" }
         if needsEngine { return "Get the engine to play" }
-        if needsMetalUpdate { return "Update WinMac to fix shader loading" }
+        if needsMetalUpdate { return "Update the engine to fix shader loading" }
         return game?.linked == true ? "Linked launcher" : "Ready to play"
     }
     init(preview: Bool = false) {
@@ -257,7 +270,7 @@ enum Session {
         if preview {
             isPreview = true
             library.games = [Game(name:"Your game",path:"Example.exe",preset:7)]
-            library.engine = "WinMac-16GB"
+            library.engine = "Engine"
             status = "Ready to play"
             return
         }
@@ -267,6 +280,7 @@ enum Session {
             if recovery { status = "Session interrupted · Check Graphics" }
             if library.engine.isEmpty && Installer.ready { library.engine = Installer.root.path }
             persistent = true
+            useIncluded()
         } catch {
             problem = "Cannot read Library.json. Your original file will be preserved. \(error.localizedDescription)"
         }
@@ -326,18 +340,44 @@ enum Session {
         testedGraphics = nil
         shaders = ShaderQueue()
         missing = false
+        loading = nil
         queueDate = Date()
         launchStart = queueDate
         launchSeconds = 0
         waiting = library.waitsForQueue
         if waiting { page = .shaders }
+        giveUp(id)
+    }
+    private func giveUp(_ id: UUID) {
         // First launch can involve a lengthy engine rebuild. Give the bridge
         // time to start, but still dismiss the panel if no readings arrive.
         DispatchQueue.main.asyncAfter(deadline:.now()+90) { [weak self] in
-            guard let self, self.sessionID == id, self.tracking, self.shaders.latest == nil else { return }
+            guard let self, self.sessionID == id, self.tracking, self.shaders.latest == nil, self.loading == nil,
+                  Date().timeIntervalSince(self.launchStart) >= 89 else { return }
             self.missing = true
             self.waiting = false
         }
+    }
+    func receive(_ step: ShaderLoad) {
+        guard tracking else { return }
+        if step.done {
+            guard loading != nil else { return }
+            loading = nil
+            // The game itself starts now.
+            launchStart = Date()
+            launchSeconds = 0
+            waiting = library.waitsForQueue
+            giveUp(sessionID)
+        } else {
+            loading = step
+            waiting = true
+        }
+    }
+    /// Skip closes the panel. While every shader is being made, it starts the game with those made so far.
+    func skipWaiting() {
+        if loading != nil, let root = library.cacheRoot {
+            FileManager.default.createFile(atPath:root.appendingPathComponent(".skip-shaders").path,contents:nil)
+        } else { waiting = false }
     }
     func receive(_ tick: ShaderTick) {
         guard tracking else { return }
@@ -349,6 +389,7 @@ enum Session {
         else if measuring && benchmark.length == .quick { benchmark.reset() }
     }
     func endTracking() {
+        loading = nil
         waiting = false
         tracking = false
         measuring = false
@@ -458,13 +499,12 @@ enum Session {
             page = .play
         } catch { problem = error.localizedDescription }
     }
-    func chooseEngine() {
-        guard !locked, let folder = pick(title:"Choose your trusted, patched WinMac-16GB folder",folder:true) else { return }
-        let root = folder.resolvingSymlinksInPath()
-        guard FileManager.default.fileExists(atPath:root.appendingPathComponent(".winmac-root").path) else {
-            problem = "Select the WinMac-16GB folder containing .winmac-root."; return
-        }
-        useEngine(root)
+    /// Silvex plays only with the engine it comes with. A folder chosen in an earlier version is let go of:
+    /// it stays as it is, and the saves in it are copied once, before the next game.
+    func useIncluded() {
+        guard persistent, packed, !library.engine.isEmpty, Self.isOwn(library.engine) else { return }
+        library.oldEngine = library.engine
+        library.engine = Installer.ready ? Installer.root.path : ""
     }
     func useEngine(_ root: URL) {
         library.engine = root.path
@@ -609,7 +649,7 @@ enum Session {
             if !check, let game, needsPlayPrompt(game) {
                 let warning = game.linked
                     ? "Silvex cannot verify the source of these game files. This linked launcher limits file access and keeps the game offline. Your Mac stays connected. Continue only if you trust the game."
-                    : "Only run compatible files you own and trust. The selected WinMac folder runs local scripts. Wine can access your files.\n\n\(game.path)"
+                    : "Only run compatible files you own and trust. The engine runs local scripts. Wine can access your files.\n\n\(game.path)"
                 guard confirm("Play \(game.name)?",warning,button:"Play") else { return }
                 confirmed.insert(game.id)
             }
@@ -629,7 +669,7 @@ enum Session {
                 recovery = false
                 if backupGame == nil { library.beginProfile(); beginTracking() }
             }
-            busy = check ? "Checking setup…" : "WinMac running"
+            busy = check ? "Checking setup…" : "Engine running"
             if backupGame != nil { busy = "Backing up saves…" }
             sample = nil
             status = ""
@@ -644,13 +684,15 @@ enum Session {
                                 self.warnedBackup = true
                                 self.problem = "The game is starting, but your saves were not backed up first. \(failure.localizedDescription)"
                             }
-                            self.busy = "WinMac running"
+                            self.busy = "Engine running"
                             self.library.beginProfile()
                             self.beginTracking()
                         }
                     }
                     try Session.run(job,queue:{ tick in
                         DispatchQueue.main.async { self.receive(tick) }
+                    },load:{ step in
+                        DispatchQueue.main.async { self.receive(step) }
                     }) { value in
                         DispatchQueue.main.async { self.handleSample(value) }
                     }
