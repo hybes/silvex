@@ -362,6 +362,20 @@ write_buttons() {
   fi
 }
 
+# Wine caches helper executables as hard links to its loader. Moving a tested
+# engine preserves those links but can strand ntdll.so at the old absolute
+# path. Wine then renders without a window. Let it recreate just that cache.
+check_wine_helpers() {
+  local loader="$engine/target/wine-cx/lib/wine/x86_64-unix/wine" dir keep
+  [[ "${TMPDIR:-}" == /* && -f "$loader" ]] || return 0
+  for dir in "$TMPDIR"/winetemp-<->-<->-<->-<->(N/); do
+    [[ -O "$dir" && ! -L "$dir" && -L "$dir/ntdll.so" && ! -e "$dir/ntdll.so" &&
+       ! -L "$dir/wineboot.exe" && "$dir/wineboot.exe" -ef "$loader" ]] || continue
+    keep=$(/usr/bin/mktemp -d "$TMPDIR/silvex-wine.XXXXXXXX") &&
+      /bin/mv "$dir" "$keep/" || fail 'Could not refresh the game window files. Restart your Mac and try again.'
+  done
+}
+
 # Bring in the saves of the engine before this one, once. The originals stay where they are.
 bring_saves() {
   local old="${engine:h}/WinMac-1.2/target/wineprefix-play" saves
@@ -562,6 +576,7 @@ export WINMAC_GAME_DIR="Z:$(printf '%s' "${exe:h}" | tr '/' '\\')"
 cd "$engine"
 if (( next )); then
   /bin/rm -f -- target/pre(build|warm).????????(N.mh+24)
+  check_wine_helpers
   bring_saves
   # Pipelines the last sessions needed are made before the game starts, not while it plays. On a first
   # start there are none yet.
@@ -570,6 +585,7 @@ if (( next )); then
   if [[ "${SILVEX_PREPARE:-1}" != 0 ]]; then
     WINMAC_PREWARM=recent WINMAC_PREWARM_WINDOW=0 ./tools/macos/repro-native.sh "$exe" || print 'Shaders are prepared as the game starts.'
   fi
+  if [[ "${SILVEX_SHADER_STATUS:-0}" == 1 ]]; then print 'SILVEX_STARTING_GAME'; fi
 else
   print 'F switches vehicle mode. G corrects the mode. Keep this window open while playing.'
 fi

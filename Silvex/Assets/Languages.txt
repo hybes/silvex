@@ -1787,6 +1787,34 @@ Starting the engine
 Démarrage du moteur
 इंजन शुरू हो रहा है
 
+Waiting for the first frame
+等待第一帧
+Ожидание первого кадра
+في انتظار الإطار الأول
+En attente de la première image
+पहले फ़्रेम की प्रतीक्षा है
+
+Cancel Launch
+取消启动
+Отменить запуск
+إلغاء التشغيل
+Annuler le lancement
+लॉन्च रद्द करें
+
+Stopping…
+正在停止…
+Остановка…
+جارٍ الإيقاف…
+Arrêt en cours…
+बंद हो रहा है…
+
+Launch cancelled
+已取消启动
+Запуск отменён
+تم إلغاء التشغيل
+Lancement annulé
+लॉन्च रद्द किया गया
+
 Engine running
 引擎正在运行
 Движок работает

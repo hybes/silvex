@@ -33,7 +33,9 @@ enum Session {
         }
         return rest.count >= time.count && zip(rest,time).allSatisfy { $1 == digits.lowerBound ? digits.contains($0) : $0 == $1 }
     }
-    static func run(_ job: Job, output: ((String) -> Void)? = nil, queue: @escaping (ShaderTick) -> Void = { _ in }, load: @escaping (ShaderLoad) -> Void = { _ in }, sample: @escaping (Sample) -> Void) throws {
+    static func run(_ job: Job, output: ((String) -> Void)? = nil, launching: ((Process) -> Void)? = nil,
+                    queue: @escaping (ShaderTick) -> Void = { _ in }, load: @escaping (ShaderLoad) -> Void = { _ in },
+                    sample: @escaping (Sample) -> Void) throws {
         let task = job.process()
         let pipe = Pipe()
         task.standardOutput = pipe
@@ -42,18 +44,22 @@ enum Session {
         pipe.fileHandleForWriting.closeFile()
         let reader = pipe.fileHandleForReading, input = FileDescriptor(rawValue:reader.fileDescriptor)
         defer { try? reader.close() }
-        var last = "", crashed = false
+        var last = "", crashed = false, sentLaunch = false
         func consume(_ line: UnsafeRawBufferPointer) {
             if memmem(line.baseAddress!,line.count,crash.utf8Start,crash.utf8CodeUnitCount) != nil { crashed = true }
             // Nearly all a busy engine prints is its own log. With nobody listening, it never has to become a String.
             if output == nil && isLog(line) { return }
             let text = String(decoding:line,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines)
             output?(text)
+            if text == "SILVEX_STARTING_GAME" {
+                if !sentLaunch { launching?(task); sentLaunch = true }
+                return
+            }
             let tick = ShaderTick.read(text)
             if let tick { queue(tick) }
             if let step = ShaderLoad.read(text) { load(step); return }
             if let value = Sample.read(text) { sample(value) }
-            else if tick == nil && !text.isEmpty && !isLog(text.utf8) { last = text }
+            else if tick == nil && !text.isEmpty && !text.hasPrefix("winmac_metal: texture census") && !isLog(text.utf8) { last = text }
         }
         // One buffer for the whole session. availableData takes 16 KB for every read, however short, and keeps it until the game ends.
         let most = 16384, buffer = UnsafeMutableRawBufferPointer.allocate(byteCount:longest+most,alignment:1)
@@ -162,6 +168,7 @@ enum Session {
     }
     func handleSample(_ value:Sample) {
         guard tracking else { return }
+        if startingGame != nil && value.real > 0 { startingGame = nil }
         sample = value
         sampleAt = Date()
         played = played ?? PlayLog()
@@ -199,10 +206,36 @@ enum Session {
     var setupID = UUID()
     private var launchStart = Date.distantPast
     @Published var launchSeconds = 0
+    // Only the bundled launcher signals this point, after saves and prewarming.
+    // Drop the handle permanently on the first reading from the display bridge.
+    @Published private var startingGame: Process?
+    private var cancelledLaunch = false
+    var starting: Bool {
+        tracking && !cancelledLaunch && (startingGame != nil || (!missing && played == nil && shaders.latest == nil))
+    }
+    func gameLaunching(_ process: Process) {
+        guard tracking, loading == nil, played == nil, shaders.latest == nil else { return }
+        startingGame = process
+        launchStart = Date()
+        launchSeconds = 0
+        missing = false
+        giveUp(sessionID)
+    }
+    var canCancelLaunch: Bool {
+        tracking && launchSeconds >= 30 && startingGame?.isRunning == true && !cancelledLaunch
+    }
+    func cancelLaunch() {
+        guard canCancelLaunch, let process = startingGame else { return }
+        cancelledLaunch = true
+        busy = "Stopping…"
+        waiting = false
+        process.terminate()
+    }
     /// Every shader is being made before the game starts. Nil when that is over, or was done before.
     @Published var loading: ShaderLoad?
     var launchNote: String {
         if loading != nil { return "Loading every shader. About 20 minutes, only once." }
+        if startingGame != nil { return "Waiting for the first frame" }
         if sample != nil { return "Frames detected. Waiting for the shader queue." }
         if launchSeconds >= 30 { return "First launch can take a few minutes while the engine builds components." }
         return "Starting the engine. Waiting for the first frame."
@@ -260,6 +293,8 @@ enum Session {
     var readyLabel: String {
         if installing { return setupProgress.summary }
         if tracking {
+            if cancelledLaunch { return busy }
+            if startingGame != nil { return "Waiting for the first frame · " + SetupProgress.clock(launchSeconds) }
             if measuring {
                 return benchmark.started ? "Benchmark · \(SetupProgress.clock(Int(benchmark.seconds))) / \(SetupProgress.clock(benchmark.length.rawValue))" : "Benchmark · waiting for shaders"
             }
@@ -348,6 +383,8 @@ enum Session {
     func beginTracking() {
         let id = UUID()
         sessionID = id
+        startingGame = nil
+        cancelledLaunch = false
         tracking = true
         played = nil
         benchmark = Benchmark()
@@ -396,6 +433,7 @@ enum Session {
     }
     func receive(_ tick: ShaderTick) {
         guard tracking else { return }
+        if startingGame != nil { startingGame = nil }
         if let last = shaders.latest, last.time >= tick.time { return }
         queueDate = Date()
         missing = false
@@ -404,6 +442,8 @@ enum Session {
         else if measuring && benchmark.length == .quick { benchmark.reset() }
     }
     func endTracking() {
+        startingGame = nil
+        cancelledLaunch = false
         loading = nil
         waiting = false
         tracking = false
@@ -422,7 +462,7 @@ enum Session {
     }
     func refresh(visible: Bool) {
         let now = Date()
-        if tracking && !missing && shaders.latest == nil {
+        if tracking && (!missing || startingGame != nil) && shaders.latest == nil {
             launchSeconds = max(0,Int(now.timeIntervalSince(launchStart)))
         }
         if tracking, shaders.latest != nil, now.timeIntervalSince(queueDate) > 15 {
@@ -731,7 +771,9 @@ enum Session {
                             self.beginTracking()
                         }
                     }
-                    try Session.run(job,queue:{ tick in
+                    try Session.run(job,launching:{ process in
+                        DispatchQueue.main.async { self.gameLaunching(process) }
+                    },queue:{ tick in
                         DispatchQueue.main.async { self.receive(tick) }
                     },load:{ step in
                         DispatchQueue.main.async { self.receive(step) }
@@ -741,9 +783,16 @@ enum Session {
                 }
                 DispatchQueue.main.async {
                     let started = self.tracking
+                    let cancelled = self.cancelledLaunch
                     if started { self.endTracking() }
                     self.busy = ""
                     self.sample = nil
+                    if cancelled {
+                        self.library.endProfile(success:false)
+                        self.status = "Launch cancelled"
+                        self.restoreApps()
+                        return
+                    }
                     switch result {
                     case .success:
                         if !check { self.library.endProfile(success:true) }

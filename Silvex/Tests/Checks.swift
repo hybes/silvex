@@ -285,6 +285,42 @@ import Foundation
         precondition(!stats.settled)
         let store = Store(preview:true)
         store.library.waitForShaders = true
+        // A startup can be stopped only while waiting for the first live reading.
+        // Lost readings later in the game must never bring that action back.
+        let stalled = Process()
+        stalled.executableURL = URL(fileURLWithPath:"/bin/sleep")
+        stalled.arguments = ["10"]
+        try stalled.run()
+        store.beginTracking()
+        store.launchSeconds = 100
+        precondition(!store.canCancelLaunch)
+        store.gameLaunching(stalled)
+        precondition(store.launchSeconds == 0 && store.starting && !store.canCancelLaunch)
+        store.launchSeconds = 31
+        precondition(store.canCancelLaunch && store.readyLabel.contains("0:31"))
+        store.handleSample(Sample(real:30,total:30))
+        store.sample = nil
+        store.missing = true
+        store.cancelLaunch()
+        precondition(!store.starting && !store.canCancelLaunch && stalled.isRunning)
+        store.endTracking()
+        store.beginTracking()
+        store.gameLaunching(stalled)
+        store.receive(ShaderTick(time:1,left:0,built:10))
+        store.launchSeconds = 31
+        precondition(!store.canCancelLaunch)
+        store.endTracking()
+        store.beginTracking()
+        store.gameLaunching(stalled)
+        store.missing = true
+        store.launchSeconds = 91
+        precondition(store.canCancelLaunch)
+        store.cancelLaunch()
+        precondition(!store.canCancelLaunch && !store.waiting)
+        stalled.waitUntilExit()
+        precondition(stalled.terminationReason == .uncaughtSignal)
+        store.endTracking()
+        store.busy = ""
         store.beginTracking()
         precondition(store.waiting)
         store.receive(ShaderTick(time:2,left:0,built:0))

@@ -5,6 +5,7 @@ struct HomePage: View {
     @ObservedObject var store: Store
     private var playTitle: String {
         if store.installing { return store.setupProgress.title }
+        if store.starting { return "Starting" }
         if store.locked { return store.busy }
         if store.game == nil { return "Add a Game" }
         if store.needsMetalUpdate || store.timingRequired { return "Update and Play" }
@@ -16,6 +17,9 @@ struct HomePage: View {
                 Label(tr(playTitle),systemImage:store.locked ? "hourglass" : store.game == nil ? "plus":"play.fill")
             }.buttonStyle(GlassStyle(blue:true,size:.large))
                 .disabled(store.locked).keyboardShortcut(.return,modifiers:.command)
+            if store.canCancelLaunch {
+                Button(tr("Cancel Launch")) { store.cancelLaunch() }.glassButton()
+            }
             if store.game != nil {
                 Menu {
                     Button(tr("Rename…")) { store.rename() }

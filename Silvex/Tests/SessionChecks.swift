@@ -19,6 +19,20 @@ extension Checks {
         let fm = FileManager.default
         try fm.createDirectory(at:folder,withIntermediateDirectories:true)
         let script = folder.appendingPathComponent("engine.zsh"), seen = folder.appendingPathComponent("seen")
+        // The handle belongs to the same running task, and is delivered just once,
+        // after prewarming. A Metal diagnostic must not hide the actual error.
+        try Data("print SILVEX_PREPARING 1 1\nprint SILVEX_STARTING_GAME\nprint SILVEX_STARTING_GAME\nprint 'Cannot open window'\nprint 'winmac_metal: texture census grew: 12'\nexit 1\n".utf8).write(to:script)
+        var launches = 0, prepared = false
+        do {
+            try Session.run(Job(script:script,arguments:[],environment:[:]),launching:{ process in
+                precondition(prepared && process.processIdentifier > 0)
+                launches += 1
+            },load:{ prepared = $0.done }) { _ in }
+            preconditionFailure()
+        } catch {
+            precondition(launches == 1 && error.localizedDescription == "Cannot open window")
+        }
+
         func play(_ body: String, listening: Bool) throws -> (events:[String],problem:String) {
             try? fm.removeItem(at:seen)
             try Data(body.utf8).write(to:script)

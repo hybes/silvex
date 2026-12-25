@@ -192,6 +192,26 @@ if WINMAC_ROOT="$new" "$launcher" --check-runtime >/dev/null 2>&1; then echo 'Br
 printf 'SILVEX_SHADER_STATUS' > "$new/target/metal/x86_64-unix/winmac_metal.so"
 WINMAC_ROOT="$new" "$launcher" --check-runtime >/dev/null
 WINMAC_ROOT="$new" "$launcher" --check >/dev/null
+# Moved engines can leave Wine's helper loader pointing to a deleted bundle.
+# Only a broken cache hard-linked to this engine should be set aside.
+wine_tmp="$tmp/Wine helpers"
+loader="$new/target/wine-cx/lib/wine/x86_64-unix/wine"
+mkdir -p "$(dirname "$loader")" "$wine_tmp"/winetemp-{1,2,3,4}-15184-1767225600-0
+touch "$loader" "$wine_tmp/ntdll.so"
+for n in 1 2 3 4; do
+  helper="$wine_tmp/winetemp-$n-15184-1767225600-0"
+  case "$n" in
+    3) touch "$helper/wineboot.exe" ;;
+    4) ln -s "$loader" "$helper/wineboot.exe" ;;
+    *) ln "$loader" "$helper/wineboot.exe" ;;
+  esac
+  if [[ "$n" == 2 ]]; then ln -s "$wine_tmp/ntdll.so" "$helper/ntdll.so"
+  else ln -s "$tmp/gone/ntdll.so" "$helper/ntdll.so"; fi
+done
+TMPDIR="$wine_tmp" SILVEX_SHADER_STATUS=1 next 7 "$tmp/Local Folder/Test.exe" > "$tmp/launch.log"
+[[ $(tail -1 "$tmp/launch.log") == SILVEX_STARTING_GAME && ! -e "$wine_tmp/winetemp-1-15184-1767225600-0" ]]
+for n in 2 3 4; do [[ -L "$wine_tmp/winetemp-$n-15184-1767225600-0/ntdll.so" ]]; done
+[[ $(find "$wine_tmp" -name wineboot.exe | wc -l) -eq 4 ]]
 while read -r id rate fg times expected; do
   SILVEX_PRESENT_HZ=$rate SILVEX_FG=$fg SILVEX_FG_MULTIPLIER=$times next "$id" "$tmp/Local Folder/Test.exe" >/dev/null
   [[ $(cat "$TEST_REPORT") == "$expected" ]] || { echo "New engine preset $id failed: $(cat "$TEST_REPORT")" >&2; exit 1; }
