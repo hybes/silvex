@@ -129,9 +129,14 @@ extension Checks {
         var tuned = store.library
         tuned.graphics.scale = 50
         let previous = try Job.make(tuned,check:false,bundle:kit)
+        precondition(tuned.waitsForQueue)
         _ = try write("WinMac-1.3/.silvex-prebuilt",Data("1.3-7-air1\n".utf8))
         let ready = try Job.make(tuned,check:false,bundle:kit)
-        precondition(previous.environment == ready.environment)
+        let oldCache = Library.directory.appendingPathComponent("MetalCache").path
+        let newCache = Library.directory.appendingPathComponent("MetalCache-0.1.16").path
+        precondition(previous.environment["WINMAC_METAL_CACHE"] == oldCache)
+        precondition(tuned.cacheRoot?.path == newCache && tuned.waitsForQueue)
+        precondition(previous.environment.merging(["WINMAC_METAL_CACHE":newCache]) { _,new in new } == ready.environment)
         let airHost = FrameMethod.own && Hardware.fanless && Hardware.memory == 24 && Hardware.chip == "Apple M5"
         precondition(ready.process().environment?["BRIDGE_DIR"] == (airHost ? "metal-air1" : nil))
         precondition(ready.environment[barrier] == (airHost ? "1" : nil))
@@ -140,6 +145,8 @@ extension Checks {
         }
         _ = try write("WinMac-1.3/.silvex-prebuilt",Data("1.3-6\n".utf8))
         let stock = try Job.make(tuned,check:false,bundle:kit)
+        precondition(stock.environment["WINMAC_METAL_CACHE"] == oldCache)
+        precondition(!tuned.waitsForQueue)
         precondition(stock.environment["BRIDGE_DIR"] == nil && stock.environment[barrier] == nil)
         // The next game has it from the start.
         try store.library.add(other)

@@ -142,6 +142,8 @@ enum Requirement: String, CaseIterable {
 
 /// The ready-built engine inside the app, as described by Engine.txt.
 struct PackedEngine: Equatable {
+    static let air16 = "1.3-7-air1"
+    static let airBuilds = ["1.3-6-air1", air16]
     let version: String
     let macOS: OperatingSystemVersion
     static func == (a: PackedEngine, b: PackedEngine) -> Bool { a.version == b.version }

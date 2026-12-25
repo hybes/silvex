@@ -73,6 +73,12 @@ struct ShaderQueue {
 }
 
 extension Library {
+    // Both Air builds use the same Metal archive names. Keep the pipelines
+    // for the new shader compiler separate when switching engines in Setup.
+    private var engineBuild: String? {
+        guard !engine.isEmpty else { return nil }
+        return PackedEngine.installedVersion(at:URL(fileURLWithPath:engine))
+    }
     var cacheRoot: URL? {
         guard let game = current else { return nil }
         if game.linked {
@@ -81,12 +87,15 @@ extension Library {
             let root = home.appendingPathComponent("work/fps/runtime/ir-cache",isDirectory:true)
             return FileManager.default.fileExists(atPath:root.path) ? root : nil
         }
-        return Self.directory.appendingPathComponent("MetalCache",isDirectory:true)
+        let name = engineBuild == PackedEngine.air16 ? "MetalCache-0.1.16" : "MetalCache"
+        return Self.directory.appendingPathComponent(name,isDirectory:true)
     }
     var waitsForQueue: Bool {
         if let waitForShaders { return waitForShaders }
         if current?.linked == true { return options.hud }
-        return !engine.isEmpty && URL(fileURLWithPath:engine).standardizedFileURL.path == Installer.root.standardizedFileURL.path
+        guard !engine.isEmpty else { return false }
+        if URL(fileURLWithPath:engine).standardizedFileURL.path == Installer.root.standardizedFileURL.path { return true }
+        return PackedEngine.airBuilds.contains(engineBuild ?? "")
     }
 }
 
