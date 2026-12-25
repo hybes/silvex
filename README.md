@@ -2,7 +2,7 @@
 
 <h1 align="center">Silvex</h1>
 
-**M5 MacBook Air fork.** This branch builds [WinMac 0.1.16](https://github.com/sahib453/WinMac/releases/tag/v0.1.16). The download below is the original release. [Build this branch](#build-silvex) for the tuned launcher. On a 24 GB M5 Air running WinMac 1.3, Automatic uses Smooth 1080 with 4× frame generation and a 15 FPS render limit. Manual choices take priority.
+**M5 MacBook Air fork.** This branch builds [WinMac 0.1.16](https://github.com/sahib453/WinMac/releases/tag/v0.1.16). The download below is the original release. [Build this branch](#build-silvex) for the tuned launcher. On a 24 GB M5 Air with this 2.0 engine, Automatic uses Smooth 1080 at 54% render scale, 3× frame generation and a 20 FPS render limit. macOS fits the 1080p output to the display. This kept frames more evenly spaced in full-screen movement tests than 4×. Manual choices take priority.
 
 <p align="center">A native game launcher for Apple Silicon Macs, by <a href="https://github.com/zidhuship">Sidharth S</a></p>
 
@@ -73,7 +73,7 @@ The gameplay figures below come from a 16 GB M5 MacBook Air. This fork also has 
 | Key | Preset | Render size | Output | Frame generation | Meant for |
 | --- | --- | --- | --- | --- | --- |
 | 1 | **Native 40** | 768 × 432 | 1080p | Off | Lowest input delay |
-| 2 | **Smooth 1080** | 864 × 480 | 1080p | 2x | 16 GB Macs and MacBook Air (on a MacBook Air M5: 960 × 544, 4x) |
+| 2 | **Smooth 1080** | 864 × 480 | 1080p | 2x | 16 GB Macs and MacBook Air (M5 Air preset 960 × 544, 4x, with the 24 GB Automatic override above) |
 | 3 | **Quality 1080** | 1152 × 656 | 1080p | 2x | Full shadows |
 | 4 | **Low Memory** | 768 × 432 | 720p | Off | The lightest picture, for a Mac that struggles |
 | 5 | **Detail 1080** | 1264 × 720 | 1080p | 2x | Max and Ultra with 32 GB |
@@ -89,7 +89,7 @@ The gameplay figures below come from a 16 GB M5 MacBook Air. This fork also has 
 Also on that page:
 
 - **Graphics → Picture fixes → Ray-traced lighting** uses hardware ray tracing on supported Macs with WinMac 1.3. Try it if characters look sunlit indoors. It can lower the frame rate. Switching it off restores the faster lighting.
-- **Picture fixes** are steadier thin edges, smoother light, and reflections on car glass without blocks. They are on by default on a MacBook Air M5 with Smooth 1080 and off elsewhere, because they cost frames.
+- **Picture fixes** are steadier thin edges, smoother light, and reflections on car glass without blocks. Smooth 1080 enables them by default on an M5 Air. The 24 GB Automatic override keeps steady edges and lifts shadows, leaving the other two fixes off.
 - **How frames are made** chooses the method for generated frames. This choice applies at 2×. **Fast** reduces GPU work on the 24 GB M5 Air. Try **Smart** for more detail in smoke or fine wires. Manual presets still use Smart. Before M5, all four use Apple's MetalFX.
 - **Screen effects** turns off blur, dark corners and heat haze. **Richer trees and grass** and **Richer light and surfaces** go above the Xbox Series S picture, and cost frames.
 

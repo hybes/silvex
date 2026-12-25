@@ -100,7 +100,13 @@ struct Graphics: Codable, Equatable {
     var sharpen: Int { min(100,max(0, sharpness ?? (finer ? 20 : [4,7,10].contains(base.id) ? 35 : base.id == 5 ? 25 : base.id == 6 ? 40 : base.id >= 8 ? 30 : 0))) }
     var render: String {
         let pixels = { (n: Int) in min(n / 16, Int((Double(n * percent) / 1600).rounded())) * 16 }
-        return "\(pixels(output.width)) × \(pixels(output.rawValue))"
+        var height = pixels(output.rawValue)
+        // The engine's percentage scaler avoids heights divisible by 64.
+        // Match scaled_height in WinMac so the preview reports the actual MetalFX input.
+        if (44...66).contains(percent), height.isMultiple(of:64) {
+            height += output.rawValue * percent >= height * 100 ? 16 : -16
+        }
+        return "\(pixels(output.width)) × \(height)"
     }
     static var modern: Bool {
         if #available(macOS 26, *) { return true }
@@ -127,11 +133,20 @@ struct Graphics: Codable, Equatable {
     /// The rate the launcher settles on when the frame rate is on Auto. Nil is the game's own 30.
     func resolvedRate(fanless: Bool = Hardware.fanless) -> Int? { pacing != 0 ? pacing : base.id == 10 ? 30 : fg && fanless ? (frames == 4 ? 15 : 20) : nil }
     var custom: Bool { output != (base.full ? .full : .hd) || scale != nil || sharpness != nil || generation != nil || multiplier != nil || extraDetail == true || lightWorld == true || pacing != 0 || sharpScreen == false || water != nil || viewDistance != nil || traffic != nil || crowds != nil || touched }
-    static func auto(chip: String = Hardware.chip, memory: Int = Hardware.memory, modern: Bool = modern, fanless: Bool = Hardware.fanless) -> Self {
+    static func auto(chip: String = Hardware.chip, memory: Int = Hardware.memory, modern: Bool = modern, fanless: Bool = Hardware.fanless, engineBuild: String? = nil) -> Self {
         let id = Preset.recommend(chip:chip, memory:memory, modern:modern)
-        var choice = Graphics(preset:id)
-        // Tests/measure-flow.py measured less GPU time at Smooth 1080 on this configuration.
-        if id == 7 && chip == "Apple M5" && memory == 24 && fanless { choice.method = .fast }
+        let base = Graphics(preset:id)
+        guard id == 7, chip == "Apple M5", memory == 24, fanless else { return base }
+        // On this Air, 4x can settle at seven rendered frames per second in motion.
+        // Keep the 1080p picture and let macOS fit it to the panel in one pass.
+        if engineBuild == PackedEngine.air2 {
+            return Graphics(preset:id,output:.full,scale:54,sharpness:60,lightWorld:true,
+                            presentHz:20,multiplier:3,sharpScreen:false,method:.fast,
+                            steadyEdges:true,smoothLight:false,smoothGlass:false,liftShadows:true,
+                            screenBlur:false,darkCorners:false,heatHaze:false)
+        }
+        var choice = base
+        choice.method = .fast
         return choice
     }
     var environment: [String:String] {
@@ -280,12 +295,11 @@ extension Library {
         }
     }
     /// Looks at this Mac and the engine again. Needed after either changes. What the player set by hand stays.
-    mutating func refreshAutomatic(_ choice: Graphics = .auto()) {
+    mutating func refreshAutomatic(_ recommendation: Graphics? = nil) {
+        let choice = recommendation ?? Graphics.auto(engineBuild:engineBuild)
         if defaultAutomatic == true {
-            var config = Graphics.refined(choice.base)
-            config.method = method(from:choice)
             defaultPreset = choice.preset
-            defaultGraphics = config
+            defaultGraphics = automaticPreset(choice)
         }
         let chosen = selected
         for id in games.filter({ $0.automatic == true }).map(\.id) {
@@ -295,12 +309,10 @@ extension Library {
         }
         selected = chosen
     }
-    var suggestedGraphics: Graphics { suggested(.auto()) }
+    var suggestedGraphics: Graphics { suggested(.auto(engineBuild:engineBuild)) }
     private func suggested(_ choice: Graphics) -> Graphics {
         guard current?.supportsTuning != false else { return Graphics(preset:choice.preset) }
-        var config = Graphics.refined(choice.base, linked:current?.linked == true)
-        // A linked launcher makes frames its own way.
-        if current?.linked != true { config.method = method(from:choice) }
+        var config = automaticPreset(choice,linked:current?.linked == true)
         if choice.base.full { return config }
         if !engine.isEmpty && URL(fileURLWithPath:engine).standardizedFileURL.path != Installer.root.standardizedFileURL.path &&
             !FileManager.default.fileExists(atPath:engine+"/.silvex-timing") {
@@ -308,10 +320,11 @@ extension Library {
         }
         return config
     }
-    /// The method for this Mac, if the engine has a choice of them. WinMac 1.3 is the first that does.
-    private func method(from choice: Graphics) -> FrameMethod? {
-        let modern = !engine.isEmpty && FileManager.default.fileExists(atPath:engine+"/.silvex-next")
-        return modern ? choice.method : nil
+    /// Only the included Smooth 1080 engine can use the Air's frame settings.
+    private func automaticPreset(_ choice: Graphics, linked: Bool = false) -> Graphics {
+        if choice.preset == 7, !linked, !engine.isEmpty,
+           FileManager.default.fileExists(atPath:engine+"/.silvex-next") { return choice }
+        return Graphics.refined(choice.base,linked:linked)
     }
     mutating func beginProfile() {
         let active = graphics

@@ -88,7 +88,7 @@ struct ShaderQueue {
 extension Library {
     // Both Air builds use the same Metal archive names. Keep the pipelines
     // for the new shader compiler separate when switching engines in Setup.
-    private var engineBuild: String? {
+    var engineBuild: String? {
         guard !engine.isEmpty else { return nil }
         return PackedEngine.installedVersion(at:URL(fileURLWithPath:engine))
     }

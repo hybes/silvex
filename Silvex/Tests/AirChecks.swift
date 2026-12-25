@@ -133,6 +133,25 @@ extension Checks {
         _ = try write("WinMac-1.3/.silvex-prebuilt",Data("1.3-7-air1\n".utf8))
         let ready = try Job.make(tuned,check:false,bundle:kit)
         _ = try write("WinMac-1.3/.silvex-prebuilt",Data("1.3-8-air1\n".utf8))
+        let v2 = Graphics.auto(chip:"Apple M5",memory:24,modern:true,fanless:true,engineBuild:PackedEngine.air2)
+        precondition(v2.render == "1040 × 592")
+        var lower = v2
+        lower.scale = 53
+        precondition(lower.render == "1024 × 560")
+        var warm = store.library
+        warm.refreshAutomatic(v2)
+        precondition(warm.automatic && warm.graphics == v2 && warm.defaultGraphics == v2)
+        let env = try Job.make(warm,check:false,bundle:kit).environment
+        precondition(env["SILVEX_SCALE"] == "54" && env["SILVEX_OUTPUT"] == "1920x1080")
+        precondition(env["SILVEX_FG_MULTIPLIER"] == "3" && env["SILVEX_PRESENT_HZ"] == "20")
+        precondition(env["SILVEX_SCREEN_SCALE"] == "0" && env["SILVEX_SHARP"] == "60")
+        warm.graphics = smart
+        warm.refreshAutomatic(v2)
+        precondition(!warm.automatic && warm.graphics == smart)
+        for chip in ["Apple M4","Apple M5 Max"] {
+            precondition(Graphics.auto(chip:chip,memory:24,modern:true,fanless:true,engineBuild:PackedEngine.air2).multiplier == nil)
+        }
+        precondition(Graphics.auto(chip:"Apple M5",memory:24,modern:true,fanless:true,engineBuild:PackedEngine.air16) == air)
         let nextAir = try Job.make(tuned,check:false,bundle:kit)
         precondition(nextAir.environment == ready.environment && tuned.waitsForQueue)
         let oldCache = Library.directory.appendingPathComponent("MetalCache").path
