@@ -104,7 +104,7 @@ extension Checks {
         // The barrier was measured with one packaged engine. A manual Fast selection
         // still uses the engine's original dispatch path, as do unknown versions.
         let barrier = "WINMAC_MTL4_CLAMP_BARRIER"
-        for version in ["1.3-6","1.3-1","1.3-60","1.3-6-air1",""] {
+        for version in ["1.3-6","1.3-1","1.3-60","1.3-6-air1","1.3-7-air1",""] {
             _ = try write("WinMac-1.3/.silvex-prebuilt",Data((version+"\n").utf8))
             let automatic = try Job.make(store.library,check:false,bundle:kit)
             let enabled = version == "1.3-6" && Graphics.auto() == air && FrameMethod.own
@@ -128,7 +128,10 @@ extension Checks {
         _ = try write(bridge + "x86_64-unix/winmac-msc-worker")
         var tuned = store.library
         tuned.graphics.scale = 50
+        let previous = try Job.make(tuned,check:false,bundle:kit)
+        _ = try write("WinMac-1.3/.silvex-prebuilt",Data("1.3-7-air1\n".utf8))
         let ready = try Job.make(tuned,check:false,bundle:kit)
+        precondition(previous.environment == ready.environment)
         let airHost = FrameMethod.own && Hardware.fanless && Hardware.memory == 24 && Hardware.chip == "Apple M5"
         precondition(ready.process().environment?["BRIDGE_DIR"] == (airHost ? "metal-air1" : nil))
         precondition(ready.environment[barrier] == (airHost ? "1" : nil))

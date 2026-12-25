@@ -143,7 +143,7 @@ struct GraphicsPanel: View {
                 Row(title:"Full screen") { Toggle(tr("Full screen"),isOn:Binding(get:{store.library.options.fullscreen == true},set:{store.library.options.fullscreen=$0})).toggleStyle(.switch) }
             }
             Row(title:"Show frame rate",detail:store.modernEngine ? "Frames on screen, CPU and GPU, in the corner of the game" : nil) { Toggle(tr("Show frame rate"),isOn:$store.library.options.hud).toggleStyle(.switch) }
-            Row(title:"Ask about open apps",detail:"Before you play, offers to quit apps that use a lot of memory") {
+            Row(title:"Ask about open apps",detail:"Silvex quits selected apps and reopens them when you finish playing.") {
                 Toggle(tr("Ask about open apps"),isOn:Binding(get:{store.library.options.appWarning != false},set:{store.library.options.appWarning = $0 ? nil : false})).toggleStyle(.switch)
             }
             if store.modernEngine {

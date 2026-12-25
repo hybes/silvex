@@ -482,9 +482,35 @@ import Foundation
         log.add(Sample(real:20,total:40,duration:10,time:1)); log.add(Sample(real:10,total:20,duration:10,time:2))
         precondition(log.seconds == 20 && log.rendered == 15 && log.shown == 30 && PlayLog.length(3720) == "1 h 2 min")
         let apps = OpenApps.pick([OpenApp(id:1,name:"Small",bytes:90<<20,browser:false),OpenApp(id:2,name:"Chat",bytes:500<<20,browser:false),OpenApp(id:3,name:"Web",bytes:3<<30,browser:true)])
-        precondition(apps.map(\.id) == [3,2] && OpenApp.size(3<<30) == "3.0 GB" && OpenApp.size(500<<20) == "500 MB")
+        precondition(apps.map(\.id) == [3,2,1] && OpenApp.size(3<<30) == "3.0 GB" && OpenApp.size(500<<20) == "500 MB")
         precondition(OpenApps.isBrowser("com.brave.Browser") && OpenApps.isBrowser("com.apple.Safari") && !OpenApps.isBrowser("com.apple.TextEdit") && !OpenApps.isBrowser(nil))
         precondition(OpenApps.memory(of:[getpid()])[getpid()] ?? 0 > 1<<20)
+        for id in ["", "com.apple.finder", "com.tailscale.ipn.macos", "io.tailscale.ipn.macsys", "com.google.drivefs", "com.microsoft.OneDrive"] {
+            precondition(!OpenApps.eligible(id))
+        }
+        let menu = URL(fileURLWithPath:"/Applications/Example.app")
+        precondition(OpenApps.canManage("org.example.tray",at:menu,policy:.accessory))
+        precondition(OpenApps.canManage("org.example.menu",at:menu.appendingPathComponent("Contents/Library/LoginItems/Menu.app"),policy:.accessory))
+        precondition(!OpenApps.canManage("org.example.helper",at:menu.appendingPathComponent("Contents/Frameworks/Renderer.app"),policy:.accessory))
+        precondition(!OpenApps.canManage("org.example.daemon",at:menu,policy:.prohibited))
+        precondition(!OpenApps.canManage("com.apple.helper",at:menu,policy:.accessory))
+        precondition(!OpenApps.canManage("org.example.extension",at:menu.appendingPathComponent("Contents/PlugIns/Service.appex"),policy:.accessory))
+        let suite = "Silvex.Tests.\(UUID())"
+        let defaults = UserDefaults(suiteName:suite)!
+        defer { defaults.removePersistentDomain(forName:suite) }
+        let session = PlayApps(defaults:defaults)
+        let a = OpenApp(id:123,name:"Web",bytes:100,browser:true,bundleID:"org.example.browser")
+        let b = OpenApp(id:456,name:"Editor",bytes:100,browser:false,bundleID:"org.example.editor")
+        precondition(session.selection([a,b]).isEmpty)
+        session.remember([b],among:[a,b])
+        let restarted = OpenApp(id:123,name:b.name,bytes:b.bytes,browser:false,bundleID:b.bundleID)
+        precondition(session.selection([restarted]) == [123] && session.selection([a]).isEmpty)
+        session.remember([a],among:[a])
+        precondition(session.selection([a,b]) == [123,456])
+        session.remember([],among:[a,b])
+        precondition(session.selection([a,b]).isEmpty)
+        session.quit([OpenApp(id:getpid(),name:"Self",bytes:0,browser:false,bundleID:"org.example.invalid")])
+        session.restore { _ in preconditionFailure("No request for the launcher itself") }
         let quiet = try JSONDecoder().decode(Options.self,from:JSONEncoder().encode(Options()))
         precondition(quiet.appWarning == nil)
         print("PASS · automatic graphics with overrides, water, world, the last session and open apps")

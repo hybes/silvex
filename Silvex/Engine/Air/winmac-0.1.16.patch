@@ -1,0 +1,659 @@
+--- a/crates/winmac-gpu/src/list/metal.rs
++++ b/crates/winmac-gpu/src/list/metal.rs
+@@ -1968,6 +1968,60 @@
+         }
+     }
+
++    /// `WINMAC_CONES_SMOOTH=1` (`swap`: 8 s in 16, to compare): the picture of `CS_ScreenSpaceBentCones` is smoothed
++    /// right after it is made (tools/metal/bridge/cones-smooth.h). `WINMAC_CONES_SMOOTH_ROUNDS` (1, to 2) and
++    /// `WINMAC_CONES_SMOOTH_TOLERANCE` (0.03 of the depth) are for tests.
++    fn smooth_cones(&mut self, p: &crate::pipeline::metal::MetalPipeline) {
++        use crate::descriptor::View;
++        let Some((shader, _)) = p.stages.first() else { return };
++        // Each pixel, every second one, and that without normals.
++        if !matches!(shader.hash.as_str(), "fd6bee808eca9976" | "117143a278e9a631" | "6edbbef18c70bf09") {
++            return;
++        }
++        static MODE: std::sync::OnceLock<(u8, u32, f32)> = std::sync::OnceLock::new();
++        let &(mode, rounds, tolerance) = MODE.get_or_init(|| {
++            let number = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite());
++            let mode = match std::env::var("WINMAC_CONES_SMOOTH").as_deref() {
++                Ok("1") => 1,
++                Ok("swap") => 2,
++                _ => 0,
++            };
++            let rounds = number("WINMAC_CONES_SMOOTH_ROUNDS").unwrap_or(1.0).clamp(1.0, 2.0) as u32;
++            let tolerance = number("WINMAC_CONES_SMOOTH_TOLERANCE").unwrap_or(0.03).clamp(0.001, 1.0);
++            tracing::info!(mode, rounds, tolerance, "contact darkening smoothed (WINMAC_CONES_SMOOTH)");
++            (mode, rounds, tolerance)
++        });
++        if mode == 0 {
++            return;
++        }
++        // The cones: a texture written at table 1, dword 56; the depth: read at table 0, dword 752.
++        let texture = |table: usize, dwords: u64, written: bool| {
++            let Some(&Root::Table(at)) = self.roots[1].get(table) else { return None };
++            let pin = crate::descriptor::view(at + dwords * 4)?;
++            let placed = crate::descriptor::host::placed_texture(&pin);
++            let resource = match placed.as_ref().unwrap_or(&pin) {
++                &View::Unordered(r, ..) if written => r,
++                &View::Shader(r, _) if !written => r,
++                _ => 0,
++            };
++            crate::metal::texture::texture(resource as This)
++        };
++        let (Some(cones), Some(depth)) = (texture(1, 56, true), texture(0, 752, false)) else {
++            static MISSING: std::sync::Once = std::sync::Once::new();
++            MISSING.call_once(|| tracing::warn!("WINMAC_CONES_SMOOTH: the pass's textures were not found, left as it is"));
++            return;
++        };
++        let two = crate::metal::texture::kind::TWO;
++        let (Some(c), Some(d)) =
++            (cones.view((cones.format, two, 0, 1, 0, 1, 0)), depth.view((depth.format, two, 0, 1, 0, 1, 0)))
++        else {
++            return;
++        };
++        self.current.stream.smooth_cones(c.handle, d.handle, [cones.width, cones.height], tolerance, rounds, mode == 2);
++        self.current.keep.push(cones);
++        self.current.keep.push(depth);
++    }
++
+     /// Clears or scales the 3D ray-traced alpha-light volume right after
+     /// the alpha lighting's spatial filter (`WINMAC_ALPHA_LIGHT`, matching `draw::State::alpha_light`).
+     fn alpha_light(&mut self, p: &crate::pipeline::metal::MetalPipeline) {
+@@ -2824,6 +2878,7 @@
+         r.arg_buf = args;
+         r.arg_fixes = arg_fixes;
+         r.ambient(p);
++        r.smooth_cones(p);
+         r.alpha_light(p);
+     });
+ }
+@@ -3903,6 +3958,7 @@
+             self.arg_buf = arguments;
+             self.arg_fixes = arg_fixes;
+             self.ambient(p);
++            self.smooth_cones(p);
+             self.alpha_light(p);
+             return true;
+         }
+--- a/crates/winmac-gpu/src/mac_switches.rs
++++ b/crates/winmac-gpu/src/mac_switches.rs
+@@ -1235,7 +1235,8 @@
+ /// `winmac_shader::emit::clean`'s bits, decimal or `0x` hex: 1 dead code,
+ /// 2 constants and identities, 4 one instruction for one value, 8 what a
+ /// branch taken says, 16 one read for one place within a block, 32 one read for one place of the host's
+-/// own tables wherever an earlier one reaches). Off by
++/// own tables wherever an earlier one reaches, 64 old register values nothing reads, 128 meetings of a thread
++/// group at a barrier that nothing needs). Off by
+ /// default. Exact: fewer instructions, the same results. It changes every
+ /// translation, so the first run with it translates every program again.
+ pub(crate) fn shader_clean() -> u32 {
+--- a/tools/macos/metal-bridge.sh
++++ b/tools/macos/metal-bridge.sh
+@@ -180,7 +180,7 @@
+ typedef uint64_t u64;
+
+ // Raised whenever an entry, an argument struct or a stream command changes.
+-#define ABI 40
++#define ABI 41
+
+ static id<MTLDevice> device;
+ static id<MTLCommandQueue> queue;
+@@ -3968,6 +3968,7 @@
+ }
+ #endif
+ #include "wire-overlay.h"
++#include "cones-smooth.h"
+ static NTSTATUS make_graphics(void *p)
+ {
+     struct graphics_args *a = p;
+@@ -4456,6 +4457,7 @@
+     K_CLEAR_RECT = 44, // target, first slice, level, slices, type (0 float, 1 unsigned, 2 signed), x|y, w|h, v0|v1, v2|v3
+     K_WIRE_RESOLVE = 45, // WINMAC_WIRE_OVERLAY (wire-overlay.h)
+     K_RAIN_RESOLVE = 48, // WINMAC_RAIN_LAYER (wire-overlay.h)
++    K_SMOOTH_CONES = 49, // cones-smooth.h
+  // slot, src_buf, src_off, stride, max_rects, elems_len, elems...
+ };
+
+@@ -6897,20 +6899,13 @@
+                 }
+                 END_BLIT
+                 break;
+-            case K_WIRE_RESOLVE: {
+-                if (len != 12) { ok = 0; break; }
++            case K_WIRE_RESOLVE: case K_RAIN_RESOLVE: case K_SMOOTH_CONES: {
++                if (len != (kind == K_WIRE_RESOLVE ? 12 : kind == K_RAIN_RESOLVE ? 9 : 6)) { ok = 0; break; }
+                 COMPUTE
+                 if (compute_dirty) [compute memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures];
+                 RESET_COMPUTE_CACHE();
+-                if (wire_resolve(compute, OBJ(o[0]), OBJ(o[1]), OBJ(o[2]), o)) compute_dirty = 0;
+-                break;
+-            }
+-            case K_RAIN_RESOLVE: {
+-                if (len != 9) { ok = 0; break; }
+-                COMPUTE
+-                if (compute_dirty) [compute memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures];
+-                RESET_COMPUTE_CACHE();
+-                if (rain_resolve(compute, OBJ(o[0]), OBJ(o[1]), o)) compute_dirty = 0;
++                if (kind == K_SMOOTH_CONES ? cones_smooth(compute, o) : kind == K_WIRE_RESOLVE ? wire_resolve(compute, OBJ(o[0]), OBJ(o[1]), OBJ(o[2]), o)
++                    : rain_resolve(compute, OBJ(o[0]), OBJ(o[1]), o)) compute_dirty = 0;
+                 break;
+             }
+             case K_SPATIAL_UPSCALE: {
+--- a/tools/macos/tests/fg-settle.sh
++++ b/tools/macos/tests/fg-settle.sh
+@@ -16,10 +16,91 @@
+     [ "$got" = "$want" ] || { echo "WINMAC_METALFX_FG_SETTLE is $got, not $want" >&2; exit 1; }
+ done
+ {
+-    printf '#import <Foundation/Foundation.h>\n#import <Metal/Metal.h>\n#include "%s"\nstatic NSString *projection(void)\n{\n' "$PWD/tools/metal/bridge/fg-settle-source.h"
++    printf '#import <Foundation/Foundation.h>\n#import <Metal/Metal.h>\n#include <math.h>\n#include "%s"\nstatic NSString *projection(void)\n{\n' "$PWD/tools/metal/bridge/fg-settle-source.h"
+     awk '/NSString \*code =/{on=1} on{print} on && /@"}\\n";$/{exit}' tools/metal/fg-projection/projected.h
+     cat <<'TEST'
+     return [code stringByAppendingString:FG_SETTLE_SOURCE];
++}
++// A car that stays still in both pictures above a fast road, and the road's motion landing on its lower part, as that of
++// something that passes close by the camera does: the car must still be there between them.
++static int still_car(id<MTLDevice> d, id<MTLLibrary> lib)
++{
++    enum { W = 512, H = 320, EDGE = 256, FAST = 80, N = W * H };
++    static uint8_t pic[N * 4], back[N * 4]; static float z[N], mv[N * 2];
++    struct { uint32_t w, h, ow, oh; float sx, sy; uint32_t reverse, flags; float f, invF, aspect, pad; } a = { W, H, W, H, 1, 1, 1, 1, 500, 1 / 500.f, 1, 0 };
++    id<MTLBuffer> mid = [d newBufferWithLength:N * 4 options:0], camera = [d newBufferWithLength:16 options:0], field = [d newBufferWithLength:N * 8 options:0];
++    id<MTLBuffer> scene = [d newBufferWithLength:256 + (W / 8) * (H / 8) * 16 options:0];
++    float *light = (float *)scene.contents + 64; // behind the scene check
++    for (int i = 0; i < (W / 8) * (H / 8) * 4; i++) light[i] = i % 4 == 3 ? 1.0f : 0.3f;
++    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
++        int i = y * W + x, car = y < EDGE, from = y + FAST / 2;
++        pic[i * 4] = car ? 200 : 70; pic[i * 4 + 1] = car ? 40 : 70; pic[i * 4 + 2] = car ? 30 : 70; pic[i * 4 + 3] = 255;
++        z[i] = 0.5f; mv[i * 2 + 1] = car ? 0 : -FAST;
++        ((uint32_t *)mid.contents)[i] = from >= EDGE && from < H ? 1000u << 22 | (uint32_t)(from * W + x) : 900u << 22 | (uint32_t)i;
++    }
++    id<MTLTexture> t[8];
++    for (int i = 0; i < 8; i++) {
++        BOOL depth = i == 0 || i == 6, motion = i == 1 || i == 7;
++        MTLTextureDescriptor *q = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:depth ? MTLPixelFormatR32Float : motion ? MTLPixelFormatRG32Float : MTLPixelFormatRGBA8Unorm width:W height:H mipmapped:NO];
++        q.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
++        t[i] = [d newTextureWithDescriptor:q];
++        [t[i] replaceRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0 withBytes:depth ? (void *)z : motion ? (void *)mv : (void *)pic bytesPerRow:W * (motion ? 8 : 4)];
++    }
++    NSError *e = nil;
++    id<MTLComputePipelineState> run = [d newComputePipelineStateWithFunction:[lib newFunctionWithName:@"wmSettle"] error:&e];
++    if (!run) { fprintf(stderr, "wmSettle: %s\n", e.localizedDescription.UTF8String); return 1; }
++    id<MTLCommandBuffer> cb = [[d newCommandQueue] commandBuffer];
++    id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
++    int32_t fl[4] = { W / 16, H / 16, 2, 0 };
++    [ce setComputePipelineState:run];
++    [ce setTextures:t withRange:NSMakeRange(0, 8)];
++    [ce setBuffer:mid offset:0 atIndex:0]; [ce setBytes:&a length:sizeof a atIndex:1]; [ce setBuffer:camera offset:0 atIndex:2];
++    [ce setBuffer:field offset:0 atIndex:3]; [ce setBuffer:scene offset:0 atIndex:4]; [ce setBytes:fl length:sizeof fl atIndex:5];
++    [ce dispatchThreads:MTLSizeMake(W, H, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
++    [ce endEncoding]; [cb commit]; [cb waitUntilCompleted];
++    if (cb.error) { fprintf(stderr, "wmSettle: %s\n", cb.error.localizedDescription.UTF8String); return 1; }
++    [t[5] getBytes:back bytesPerRow:W * 4 fromRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0];
++    int gone = 0;
++    for (int y = 100; y < EDGE - 4; y++) for (int x = 40; x < W - 40; x++) gone += abs(back[(y * W + x) * 4] - 200) > 12;
++    if (gone) fprintf(stderr, "the road shows through a car that stays still: %d pixels\n", gone);
++    return gone != 0;
++}
++// One road in two pictures that darken towards their edges by a known amount: kernel dim must find out how much.
++static int edges_dark(id<MTLDevice> d)
++{
++    enum { W = 1024, H = 640 };
++    static uint8_t pic[2][W * H * 4]; static float mv[W * H * 2];
++    const float A = -0.5f, B = -0.3f;
++    for (int k = 0; k < 2; k++) for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
++        float u = 2.0f * (x + 0.5f) / W - 1, w = 2.0f * (y + 0.5f) / H - 1, r = 0.5f * (u * u + w * w);
++        int road = y + (k ? 90 : 0); // (it was 90 pixels further up)
++        float l = (150 + 25 * sinf(x * 0.05f) * cosf(road * 0.04f)) * expf(A * r + B * r * r);
++        for (int c = 0; c < 4; c++) pic[k][(y * W + x) * 4 + c] = c == 3 ? 255 : (uint8_t)(l + 0.5f);
++        mv[(y * W + x) * 2 + 1] = -90;
++    }
++    id<MTLTexture> t[3];
++    for (int i = 0; i < 3; i++) {
++        MTLTextureDescriptor *q = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:i == 2 ? MTLPixelFormatRG32Float : MTLPixelFormatRGBA8Unorm width:W height:H mipmapped:NO];
++        t[i] = [d newTextureWithDescriptor:q];
++        [t[i] replaceRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0 withBytes:i == 2 ? (void *)mv : (void *)pic[i] bytesPerRow:W * (i == 2 ? 8 : 4)];
++    }
++    NSError *e = nil;
++    id<MTLComputePipelineState> run = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:FG_FLOW_SOURCE options:nil error:nil] newFunctionWithName:@"dim"] error:&e];
++    if (!run) { fprintf(stderr, "dim: %s\n", e.localizedDescription.UTF8String); return 1; }
++    id<MTLBuffer> scene = [d newBufferWithLength:256 options:0];
++    float one[2] = { 1, 1 };
++    id<MTLCommandBuffer> cb = [[d newCommandQueue] commandBuffer];
++    id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
++    [ce setComputePipelineState:run]; [ce setTextures:t withRange:NSMakeRange(0, 3)]; [ce setBuffer:scene offset:0 atIndex:0]; [ce setBytes:one length:8 atIndex:1];
++    [ce dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
++    [ce endEncoding]; [cb commit]; [cb waitUntilCompleted];
++    if (cb.error) { fprintf(stderr, "dim: %s\n", cb.error.localizedDescription.UTF8String); return 1; }
++    const float *f = (const float *)scene.contents + 48;
++    for (float r = 0; r <= 0.8f; r += 0.2f) {
++        float off = f[0] * r + f[1] * r * r - (A * r + B * r * r);
++        if (!(fabsf(off) < 0.03f)) { fprintf(stderr, "dim: %.3f %.3f, not %.3f %.3f\n", f[0], f[1], A, B); return 1; }
++    }
++    return 0;
+ }
+ int main(void)
+ {
+@@ -36,6 +117,8 @@
+                 return 1;
+             }
+         }
++        if (edges_dark(d)) return 1;
++        if (still_car(d, [d newLibraryWithSource:projection() options:nil error:nil])) return 1;
+     }
+     return 0;
+ }
+@@ -174,22 +257,12 @@
+         for (int y = 0; y < OH; y++) for (int x = 0; x < OW; x++) if (hud(x, y)) px[y * OW + x] = pixel(0.9f);
+         [ui replaceRegion:MTLRegionMake2D(0, 0, OW, OH) mipmapLevel:0 withBytes:px bytesPerRow:OW * 4];
+         dispatch_semaphore_t done = dispatch_semaphore_create(0);
+-        id<MTLBuffer> map = [device newBufferWithLength:W * H * 4 options:MTLResourceStorageModeShared];
+-        id<MTLBuffer> near = [device newBufferWithLength:W * H * 8 options:MTLResourceStorageModeShared];
+-        make_resident(map); make_resident(near);
+-        for (int part = 0; part < 3; part++) {
++        for (int part = 0; part < 2; part++) {
+             [al reset];
+             [cb beginCommandBufferWithAllocator:al];
+             size_t used = 0;
+-            if (part < 2) {
+-                assert(fg_project_encode_mtl4(cb, at, numbers, &used, pic[part + 1], pic[part], ui, made, depth[part + 1], motion[part + 1], 1.0f, 1.0f,
++            assert(fg_project_encode_mtl4(cb, at, numbers, &used, pic[part + 1], pic[part], ui, made, depth[part + 1], motion[part + 1], 1.0f, 1.0f,
+                                               60.0f, YES, !part, 0.5f, YES, YES, [NSMutableArray new], YES));
+-            } else {
+-                id<MTL4ComputeCommandEncoder> ce = [cb computeCommandEncoder];
+-                [ce copyFromBuffer:fg_project_map sourceOffset:0 toBuffer:map destinationOffset:0 size:W * H * 4];
+-                [ce copyFromBuffer:fg_flow_around sourceOffset:0 toBuffer:near destinationOffset:0 size:W * H * 8];
+-                [ce endEncoding];
+-            }
+             [cb endCommandBuffer];
+             go(q, cb, done);
+         }
+@@ -202,20 +275,6 @@
+                (unsigned long)fg_flow_div(), box, behind, ahead, stale, moved);
+         assert(box < 0.01 && stale > 0.05 && moved > 0.05 && behind < stale && ahead < stale);
+         for (int y = 0; y < OH; y++) for (int x = 0; x < OW; x++) if (hud(x, y)) assert(px[y * OW + x] == pixel(0.9f));
+-        // What stands around each drawn pixel is what looking there one by one finds.
+-        const uint32_t *k = map.contents, (*got)[2] = near.contents;
+-        int box_cells = 0;
+-#define AT(X, Y) k[MIN(MAX(y + (Y), 0), H - 1) * W + MIN(MAX(x + (X), 0), W - 1)]
+-        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+-            uint32_t key = AT(0, 0), thin = key;
+-            for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) thin = MAX(thin, AT(i, j));
+-            uint32_t fill = MAX(MAX(MIN(AT(-1, 0), AT(1, 0)), MIN(AT(0, -1), AT(0, 1))), MAX(MIN(AT(-1, -1), AT(1, 1)), MIN(AT(1, -1), AT(-1, 1))));
+-            fill = MAX(fill, MAX(MAX(MIN(AT(-1, 0), AT(2, 0)), MIN(AT(-2, 0), AT(1, 0))), MAX(MIN(AT(0, -1), AT(0, 2)), MIN(AT(0, -2), AT(0, 1)))));
+-            if (fill >> 22 > (key >> 22) + 2) key = fill;
+-            assert(got[y * W + x][0] == key && got[y * W + x][1] == thin);
+-            box_cells += key != AT(0, 0) || thin != key;
+-        }
+-        assert(box_cells > 100); // the picture has places where it matters
+         // A hard cut, to a brighter place: no mix of the two, the new picture as it is. Without one it was not taken for one.
+         const float calm = cut_seen(q, al, cb, done);
+         for (int y = 0; y < OH; y++) for (int x = 0; x < OW; x++) px[y * OW + x] = pixel(0.45f + 1.2f * grain(x + y / 3, y + 40));
+--- a/tools/metal/bridge/fg-settle.h
++++ b/tools/metal/bridge/fg-settle.h
+@@ -1,11 +1,10 @@
+ // WINMAC_METALFX_FG_SETTLE (fg-settle-source.h) on the Metal 4 presenter: the optical flow between the two real
+ // pictures, encoded before the projection it helps. Included by mtl4-fx.h; its caller holds submit_lock.
+ enum { FG_FLOW_LEVELS = 6, FG_FLOW_WIDE = 8, FG_FLOW_FINE = 4 };
+-enum { FG_BESIDE = 3 }; // steps of the projection that run beside the flow's
+-static id<MTLComputePipelineState> fg_flow_luma, fg_flow_search[3], fg_flow_median, fg_flow_widen, fg_flow_half, fg_flow_histo, fg_flow_differ, fg_flow_verdict;
++static id<MTLComputePipelineState> fg_flow_luma, fg_flow_search[3], fg_flow_median, fg_flow_widen, fg_flow_half, fg_flow_histo, fg_flow_differ, fg_flow_verdict, fg_flow_light, fg_flow_dim;
+ static id<MTLTexture> fg_flow_pic[2], fg_flow_level[2][FG_FLOW_LEVELS], fg_flow_vec[2][FG_FLOW_LEVELS];
+-static id<MTLBuffer> fg_flow_field, fg_flow_scene, fg_flow_bins, fg_flow_around;
+-static NSUInteger fg_flow_w, fg_flow_h, fg_flow_cells;
++static id<MTLBuffer> fg_flow_field, fg_flow_scene, fg_flow_bins;
++static NSUInteger fg_flow_w, fg_flow_h, fg_flow_ow, fg_flow_oh;
+ static BOOL fg_flow_failed;
+
+ // `WINMAC_METALFX_FG_FLOW_DIV=4` (2 unless set): the flow is looked for in pictures a quarter of the output's width in place
+@@ -39,9 +38,8 @@
+     if (fg_flow_field) defer_unresident(fg_flow_field);
+     if (fg_flow_scene) defer_unresident(fg_flow_scene);
+     if (fg_flow_bins) defer_unresident(fg_flow_bins);
+-    if (fg_flow_around) defer_unresident(fg_flow_around);
+-    fg_flow_field = fg_flow_scene = fg_flow_bins = fg_flow_around = nil;
+-    fg_flow_w = fg_flow_h = fg_flow_cells = 0;
++    fg_flow_field = fg_flow_scene = fg_flow_bins = nil;
++    fg_flow_w = fg_flow_h = 0;
+ }
+
+ static id<MTLComputePipelineState> fg_flow_kernel(id<MTLLibrary> lib, NSString *name, int radius, bool top, bool finest)
+@@ -60,8 +58,8 @@
+     return p;
+ }
+
+-// Programs once, textures for this output size and `cells` drawn pixels. NO: this and later pictures go without the step.
+-static BOOL fg_flow_init(NSUInteger outW, NSUInteger outH, NSUInteger cells)
++// Programs once, textures for this output size. NO: this and later pictures go without the step.
++static BOOL fg_flow_init(NSUInteger outW, NSUInteger outH)
+ {
+     if (fg_flow_failed) return NO;
+     if (!fg_flow_luma) {
+@@ -81,16 +79,18 @@
+         fg_flow_histo = fg_flow_kernel(lib, @"histo", 8, false, false);
+         fg_flow_differ = fg_flow_kernel(lib, @"differ", 8, false, false);
+         fg_flow_verdict = fg_flow_kernel(lib, @"verdict", 8, false, false);
++        fg_flow_light = fg_flow_kernel(lib, @"light", 8, false, false);
++        fg_flow_dim = fg_flow_kernel(lib, @"dim", 8, false, false);
+         fg_flow_luma = fg_flow_kernel(lib, @"luma", 8, false, false);
+         if (fg_flow_failed) return NO;
+     }
+     NSUInteger w = outW / fg_flow_div(), h = outH / fg_flow_div();
+-    if (fg_flow_w == w && fg_flow_h == h && fg_flow_cells == cells) return YES;
++    if (fg_flow_w == w && fg_flow_h == h && fg_flow_ow == outW && fg_flow_oh == outH) return YES;
+     fg_flow_release();
+     BOOL ok = YES;
+     for (int i = 0; i < 2; i++) {
+         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:w height:h mipmapped:YES];
+-        d.mipmapLevelCount = (NSUInteger)fg_flow_levels();
++        d.mipmapLevelCount = fg_flow_levels();
+         d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsagePixelFormatView;
+         d.storageMode = MTLStorageModePrivate;
+         fg_flow_pic[i] = [device newTextureWithDescriptor:d];
+@@ -111,11 +111,9 @@
+     if (ok) {
+         NSUInteger blocks = fg_flow_vec[0][0].width * fg_flow_vec[0][0].height;
+         fg_flow_field = [device newBufferWithLength:blocks * 8 options:MTLResourceStorageModePrivate];
+-        fg_flow_scene = [device newBufferWithLength:256 options:MTLResourceStorageModePrivate];
++        fg_flow_scene = [device newBufferWithLength:256 + ((outW + 7) / 8) * ((outH + 7) / 8) * 16 options:MTLResourceStorageModePrivate];
+         fg_flow_bins = [device newBufferWithLength:18 * 256 * 4 options:MTLResourceStorageModePrivate];
+-        fg_flow_around = [device newBufferWithLength:cells * 8 options:MTLResourceStorageModePrivate];
+-        ok = fg_flow_field && fg_flow_scene && fg_flow_bins && fg_flow_around;
+-        if (fg_flow_around) make_resident(fg_flow_around);
++        ok = fg_flow_field && fg_flow_scene && fg_flow_bins;
+         if (fg_flow_field) make_resident(fg_flow_field);
+         if (fg_flow_scene) make_resident(fg_flow_scene);
+         if (fg_flow_bins) make_resident(fg_flow_bins);
+@@ -126,17 +124,16 @@
+         fprintf(stderr, "winmac_metal: FG settle: no memory for the flow, going without it\n");
+         return NO;
+     }
++    fg_flow_ow = outW;
++    fg_flow_oh = outH;
+     fg_flow_w = w;
+     fg_flow_h = h;
+-    fg_flow_cells = cells;
+     return YES;
+ }
+
+-// `beside`: the projection's steps, each needing the one before. They and the check for a hard cut have nothing to do with
+-// the flow, so each runs in one of the flow's steps instead of after them: the same work with five waits fewer. A step sets
+-// all it needs and may leave the argument table as it likes.
+ static void fg_flow_encode(id<MTL4ComputeCommandEncoder> ce, id<MTL4ArgumentTable> at, id<MTLTexture> current, id<MTLTexture> previous,
+-                           void (^const beside[FG_BESIDE])(void)) API_AVAILABLE(macos(26.0))
++                           id<MTLTexture> motion, u64 scale)
++    API_AVAILABLE(macos(26.0))
+ {
+ #define FLOW_SIZE(t) MTLSizeMake((t).width, (t).height, 1)
+ #define FLOW_THEN(a, b) [ce barrierAfterEncoderStages:(a) beforeEncoderStages:(b) visibilityOptions:MTL4VisibilityOptionDevice]
+@@ -148,15 +145,13 @@
+         [at setTexture:fg_flow_level[i][0].gpuResourceID atIndex:1];
+         [ce dispatchThreads:FLOW_SIZE(fg_flow_level[i][0]) threadsPerThreadgroup:eight];
+     }
+-    beside[0]();
+-    FLOW_THEN(MTLStageDispatch, MTLStageBlit | MTLStageDispatch);
++    FLOW_THEN(MTLStageDispatch, MTLStageBlit);
+     for (int i = 0; i < 2; i++) [ce generateMipmapsForTexture:fg_flow_pic[i]];
+     [ce fillBuffer:fg_flow_field range:NSMakeRange(0, fg_flow_field.length) value:0];
+     [ce fillBuffer:fg_flow_bins range:NSMakeRange(0, fg_flow_bins.length) value:0];
+     FLOW_THEN(MTLStageBlit, MTLStageDispatch);
+-    const int coarsest = fg_flow_levels() - 1;
+-    for (int k = coarsest; k >= 0; k--) {
+-        int which = k == coarsest ? 0 : k ? 1 : 2, side = 8 + 2 * (k ? FG_FLOW_WIDE : FG_FLOW_FINE);
++    for (int k = fg_flow_levels() - 1; k >= 0; k--) {
++        int which = k == fg_flow_levels() - 1 ? 0 : k ? 1 : 2, side = 8 + 2 * (k ? FG_FLOW_WIDE : FG_FLOW_FINE);
+         [ce setComputePipelineState:fg_flow_search[which]];
+         [at setTexture:fg_flow_level[0][k].gpuResourceID atIndex:0];
+         [at setTexture:fg_flow_level[1][k].gpuResourceID atIndex:1];
+@@ -166,26 +161,11 @@
+         [ce setThreadgroupMemoryLength:(NSUInteger)(side * side * 2 + 15) & ~(NSUInteger)15 atIndex:1];
+         [ce setThreadgroupMemoryLength:16 atIndex:2];
+         [ce dispatchThreadgroups:FLOW_SIZE(fg_flow_vec[1][k]) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+-        if (!which) {
+-            beside[1]();
+-            [ce setComputePipelineState:fg_flow_histo];
+-            [at setTexture:fg_flow_level[0][1].gpuResourceID atIndex:0];
+-            [at setTexture:fg_flow_level[1][1].gpuResourceID atIndex:1];
+-            [at setAddress:fg_flow_bins.gpuAddress atIndex:0];
+-            [ce dispatchThreads:FLOW_SIZE(fg_flow_level[0][1]) threadsPerThreadgroup:eight];
+-        }
+         FLOW_THEN(MTLStageDispatch, MTLStageDispatch);
+         [ce setComputePipelineState:fg_flow_median];
+         [at setTexture:fg_flow_vec[1][k].gpuResourceID atIndex:0];
+         [at setTexture:fg_flow_vec[0][k].gpuResourceID atIndex:1];
+         [ce dispatchThreads:FLOW_SIZE(fg_flow_vec[0][k]) threadsPerThreadgroup:eight];
+-        if (!which) {
+-            beside[2]();
+-            [ce setComputePipelineState:fg_flow_differ];
+-            [at setAddress:fg_flow_bins.gpuAddress atIndex:0];
+-            [at setAddress:fg_flow_scene.gpuAddress atIndex:1];
+-            [ce dispatchThreads:MTLSizeMake(27, 1, 1) threadsPerThreadgroup:one];
+-        }
+         FLOW_THEN(MTLStageDispatch, MTLStageDispatch);
+         if (!k) break;
+         [ce setComputePipelineState:fg_flow_widen];
+@@ -194,11 +174,6 @@
+         [at setTexture:fg_flow_level[0][k - 1].gpuResourceID atIndex:2];
+         [at setTexture:fg_flow_level[1][k - 1].gpuResourceID atIndex:3];
+         [ce dispatchThreads:FLOW_SIZE(fg_flow_vec[0][k - 1]) threadsPerThreadgroup:eight];
+-        if (!which) {
+-            [ce setComputePipelineState:fg_flow_verdict];
+-            [at setAddress:fg_flow_scene.gpuAddress atIndex:0];
+-            [ce dispatchThreads:one threadsPerThreadgroup:one];
+-        }
+         FLOW_THEN(MTLStageDispatch, MTLStageDispatch);
+     }
+     [ce setComputePipelineState:fg_flow_half];
+@@ -207,6 +182,29 @@
+     [at setTexture:fg_flow_pic[1].gpuResourceID atIndex:2];
+     [at setAddress:fg_flow_field.gpuAddress atIndex:0];
+     [ce dispatchThreads:FLOW_SIZE(fg_flow_vec[0][0]) threadsPerThreadgroup:eight];
++    [ce setComputePipelineState:fg_flow_light]; // behind the scene check's place in its buffer
++    [at setTexture:current.gpuResourceID atIndex:0];
++    [at setTexture:previous.gpuResourceID atIndex:1];
++    [at setAddress:fg_flow_scene.gpuAddress atIndex:0];
++    [ce dispatchThreads:MTLSizeMake((current.width + 7) / 8, (current.height + 7) / 8, 1) threadsPerThreadgroup:eight];
++    [ce setComputePipelineState:fg_flow_dim]; // the pictures as for the light
++    [at setTexture:motion.gpuResourceID atIndex:2];
++    [at setAddress:scale atIndex:1];
++    [ce dispatchThreadgroups:one threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
++    [ce setComputePipelineState:fg_flow_histo];
++    [at setTexture:fg_flow_level[0][1].gpuResourceID atIndex:0];
++    [at setTexture:fg_flow_level[1][1].gpuResourceID atIndex:1];
++    [at setAddress:fg_flow_bins.gpuAddress atIndex:0];
++    [ce dispatchThreads:FLOW_SIZE(fg_flow_level[0][1]) threadsPerThreadgroup:eight];
++    FLOW_THEN(MTLStageDispatch, MTLStageDispatch);
++    [ce setComputePipelineState:fg_flow_differ];
++    [at setAddress:fg_flow_bins.gpuAddress atIndex:0];
++    [at setAddress:fg_flow_scene.gpuAddress atIndex:1];
++    [ce dispatchThreads:MTLSizeMake(27, 1, 1) threadsPerThreadgroup:one];
++    FLOW_THEN(MTLStageDispatch, MTLStageDispatch);
++    [ce setComputePipelineState:fg_flow_verdict];
++    [at setAddress:fg_flow_scene.gpuAddress atIndex:0];
++    [ce dispatchThreads:one threadsPerThreadgroup:one];
+     FLOW_THEN(MTLStageDispatch, MTLStageDispatch);
+ #undef FLOW_SIZE
+ #undef FLOW_THEN
+--- a/tools/metal/bridge/mtl4-cmd-submit.h
++++ b/tools/metal/bridge/mtl4-cmd-submit.h
+@@ -2560,6 +2560,34 @@
+                 compute_dirty = 0;
+                 break;
+             }
++            case K_SMOOTH_CONES: {
++                // WINMAC_CONES_SMOOTH (cones-smooth.h): the contact darkening's noise, right after its pass.
++                if (len != 6) { ok = 0; break; }
++                id<MTLTexture> cones = o[0] ? OBJ(o[0]) : nil, cones_depth = o[1] ? OBJ(o[1]) : nil;
++                id<MTLTexture> between = cones && cones_depth ? cones_between(cones) : nil;
++                if (!between || !cones_pipeline() || !cones_now(o[4])) break;
++                M4_PREP_DISPATCH();
++                if (!ok) break;
++                [ce4 barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
++                             visibilityOptions:MTL4VisibilityOptionDevice];
++                [ce4 setComputePipelineState:cones_pipeline()];
++                M4_RESET_C();
++                [at_c setTexture:cones_depth.gpuResourceID atIndex:1];
++                if (!cb_retain) cb_retain = [NSMutableArray new];
++                [cb_retain addObject:between];
++                for (int i = 0; i < 2 * (int)(o[3] >> 32); i++) {
++                    struct cones_args ca = cones_round(o, i);
++                    [at_c setTexture:(i & 1 ? between : cones).gpuResourceID atIndex:0];
++                    [at_c setTexture:(i & 1 ? cones : between).gpuResourceID atIndex:2];
++                    [at_c setAddress:M4_TLAB(&ca, sizeof(ca)) atIndex:0];
++                    [ce4 dispatchThreadgroups:MTLSizeMake((ca.size[0] + 7) / 8, (ca.size[1] + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
++                    [ce4 barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
++                                 visibilityOptions:MTL4VisibilityOptionDevice];
++                }
++                ce4_stages_dirty |= MTLStageDispatch;
++                compute_dirty = 0;
++                break;
++            }
+             case K_WIRE_RESOLVE: {
+                 // WINMAC_WIRE_OVERLAY (wire-overlay.h): darkens the upscaled output by the wire coverage.
+                 if (len != 12) { ok = 0; break; }
+--- a/tools/metal/bridge/mtl4-fx.h
++++ b/tools/metal/bridge/mtl4-fx.h
+@@ -589,7 +589,7 @@
+         || (mv.pixelFormat != MTLPixelFormatRG16Float && mv.pixelFormat != MTLPixelFormatRG32Float)
+         || !fg_project_match(mv, mv.pixelFormat, w, h, read))
+         return NO;
+-    if (!fg_project_init(device, depth, mv) || (settle && !fg_flow_init(outW, outH, w * h))) return NO;
++    if (!fg_project_init(device, depth, mv) || (settle && !fg_flow_init(outW, outH))) return NO;
+     mtl4_fg_project_sync_residency();
+
+     valid = valid && fg_project_previous.w == w && fg_project_previous.h == h
+@@ -597,10 +597,10 @@
+         && fg_project_previous.reverse == (uint32_t)reverse && fg_project_previous.sx == sx
+         && fg_project_previous.sy == sy;
+     float focal = 0.5f * h / tanf(fov * (float)(M_PI / 360.0));
+-    if (fabsf(focal - fg_project_previous.f) > 0.05f * focal || (!settle && fg_project_no_depth)) valid = NO;
++    if (fabsf(focal - fg_project_previous.f) > 0.05f * focal) valid = NO;
+     FGProjectParams args = {
+         (uint32_t)w, (uint32_t)h, (uint32_t)outW, (uint32_t)outH,
+-        sx, sy, (uint32_t)reverse, (valid ? 1u : 0u) | (settle ? 2u : 0u),
++        sx, sy, (uint32_t)reverse, valid ? 1u : 0u,
+         focal, 1.0f / focal, (float)(outW * h) / (float)(outH * w), t
+     };
+
+@@ -613,7 +613,7 @@
+                   visibilityOptions:MTL4VisibilityOptionDevice | MTL4VisibilityOptionResourceAlias];
+         mtl4_need_queue_bar = 0;
+     }
+-    [ce fillBuffer:fg_project_map range:NSMakeRange(0, w * h * (settle ? 4 : 8)) value:0];
++    [ce fillBuffer:fg_project_map range:NSMakeRange(0, w * h * 8) value:0];
+     [ce barrierAfterEncoderStages:MTLStageBlit beforeEncoderStages:MTLStageDispatch
+                 visibilityOptions:MTL4VisibilityOptionDevice];
+     [ce setArgumentTable:at_c];
+@@ -622,7 +622,7 @@
+     void (^bind)(void) = ^{
+         [at_c setTexture:depth.gpuResourceID atIndex:0];
+         [at_c setTexture:mv.gpuResourceID atIndex:1];
+-        [at_c setTexture:(valid && !fg_project_no_depth ? fg_project_depth : depth).gpuResourceID atIndex:6];
++        [at_c setTexture:(valid ? fg_project_depth : depth).gpuResourceID atIndex:6];
+         [at_c setTexture:(valid ? fg_project_motion : mv).gpuResourceID atIndex:7];
+         [at_c setAddress:fg_project_map.gpuAddress atIndex:0];
+         [at_c setAddress:numbers atIndex:1];
+@@ -639,26 +639,17 @@
+         [ce dispatchThreads:MTLSizeMake(w, h, 1) threadsPerThreadgroup:shape];
+     };
+     if (settle) {
+-        void (^around)(void) = ^{
+-            [ce setComputePipelineState:fg_around_pso];
+-            bind();
+-            [at_c setAddress:fg_flow_around.gpuAddress atIndex:3];
+-            [ce dispatchThreads:MTLSizeMake(w, h, 1) threadsPerThreadgroup:shape];
+-        };
+-        void (^const beside[FG_BESIDE])(void) = { camera, land, around };
+-        fg_flow_encode(ce, at_c, current, previous, beside);
+-        bind();
+-        [at_c setAddress:fg_flow_around.gpuAddress atIndex:0];
+-    } else {
+-        if (run_camera) {
+-            camera();
+-            [ce barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
+-                        visibilityOptions:MTL4VisibilityOptionDevice];
+-        }
+-        land();
++        float to[2] = { sx, sy };
++        fg_flow_encode(ce, at_c, current, previous, mv, mtl4_pres_push(ubuf, uused, to, sizeof(to), fg_retain, NULL));
++    }
++    if (run_camera) {
++        camera();
+         [ce barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
+                     visibilityOptions:MTL4VisibilityOptionDevice];
+     }
++    land();
++    [ce barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
++                visibilityOptions:MTL4VisibilityOptionDevice];
+     if (settle) {
+         // Flow blocks across and down, luma's scale, and what is on: the flow, the scene check, the swap mode's dot.
+         int32_t flow[4] = { (int32_t)fg_flow_vec[0][0].width, (int32_t)fg_flow_vec[0][0].height, (int32_t)fg_flow_div(), fg_settle_mode() == 2 ? 7 : 3 };
+@@ -675,8 +666,7 @@
+     if (advance) {
+         [ce barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageBlit
+                     visibilityOptions:MTL4VisibilityOptionDevice];
+-        fg_project_no_depth = settle && fg_settle_mode() == 1;
+-        if (!fg_project_no_depth) [ce copyFromTexture:depth toTexture:fg_project_depth];
++        [ce copyFromTexture:depth toTexture:fg_project_depth];
+         [ce copyFromTexture:mv toTexture:fg_project_motion];
+     }
+     [ce updateFence:mtl4_fence afterEncoderStages:(MTLStageBlit | MTLStageDispatch)];
+@@ -695,7 +685,6 @@
+             [fg_retain addObject:fg_flow_field];
+             [fg_retain addObject:fg_flow_scene];
+             [fg_retain addObject:fg_flow_bins];
+-            [fg_retain addObject:fg_flow_around];
+         }
+     }
+     mtl4_rfence_armed = 0;
+--- a/tools/metal/bridge/mtl4-queue-recovery.h
++++ b/tools/metal/bridge/mtl4-queue-recovery.h
+@@ -468,8 +468,9 @@
+     if (dp >= 2 && mtl4_xev && mtl4_xval > mtl4_xev.signaledValue) {
+         mtl4_xev.signaledValue = mtl4_xval;
+     }
+-    // The main queue waits for the presents that were on the old display queue.
+-    if (dp >= 2 && mtl4_disp_ev && mtl4_disp_val > mtl4_disp_ev.signaledValue) mtl4_disp_ev.signaledValue = mtl4_disp_val;
++    // The main queue may wait for a present that the old display queue never ends: after a timeout too, where only the
++    // probe's signal of `mtl4_xev` freed it while the two shared that event.
++    if (mtl4_disp_ev && mtl4_disp_val > mtl4_disp_ev.signaledValue) mtl4_disp_ev.signaledValue = mtl4_disp_val;
+     pthread_mutex_lock(&mtl4_disp_commit_lock);
+     if (*disp_q_slot) {
+         if (residency && !detach_on()) [(id<MTL4CommandQueue>)*disp_q_slot removeResidencySet:residency];
+--- a/tools/metal/fg-projection/projected.h
++++ b/tools/metal/fg-projection/projected.h
+@@ -30,11 +30,9 @@
+ _Static_assert(sizeof(FGProjectParams) == 48, "metal motion layout");
+ static id<MTLComputePipelineState> fg_project_pso, fg_synthesize_pso, fg_camera_pso, fg_risk_pso;
+ static id<MTLComputePipelineState> fg_settle_pso; // nil unless WINMAC_METALFX_FG_SETTLE is on
+-static id<MTLComputePipelineState> fg_around_pso; // its helper, there with it
+ static id<MTLBuffer> fg_project_map, fg_project_camera;
+ static id<MTLTexture> fg_project_depth, fg_project_motion;
+ static BOOL fg_project_failed, fg_project_ready;
+-static BOOL fg_project_no_depth; // the last picture's depth was not kept: the settle step does without
+ static FGProjectParams fg_project_previous;
+
+ static id<MTLTexture> fg_project_plane(id<MTLDevice> d, id<MTLTexture> src)
+@@ -214,7 +212,7 @@
+             @"    float2 center = float2(p) + 0.5f;\n"
+             @"    float s = 1.0f - a.t;\n"
+             @"    float arc = 4.0f * a.t * s;\n"
+-            @"    if ((a.flags & 3u) == 1u) {\n" // 2: the settle step follows, which does not read this second half
++            @"    if (a.flags & 1u) {\n"
+             @"        float2 past = velocity(oldM, p, a);\n"
+             @"        float rotK = -tan(a.t * atan(view.x));\n"
+             @"        float2 r = atInfinity(center, velocity(m, p, a), view, a)\n"
+@@ -382,10 +380,7 @@
+         fg_risk_pso = risk ? [d newComputePipelineStateWithFunction:risk error:&err] : nil;
+         id<MTLFunction> settle = fg_settle_mode() ? [lib newFunctionWithName:@"wmSettle"] : nil;
+         fg_settle_pso = settle ? [d newComputePipelineStateWithFunction:settle error:&err] : nil;
+-        id<MTLFunction> around = fg_settle_mode() ? [lib newFunctionWithName:@"wmAround"] : nil;
+-        fg_around_pso = around ? [d newComputePipelineStateWithFunction:around error:&err] : nil;
+-        if (fg_settle_mode() && (!fg_settle_pso || fg_settle_pso.maxTotalThreadsPerThreadgroup < 128 ||
+-                                 !fg_around_pso || fg_around_pso.maxTotalThreadsPerThreadgroup < 128)) {
++        if (fg_settle_mode() && (!fg_settle_pso || fg_settle_pso.maxTotalThreadsPerThreadgroup < 128)) {
+             fprintf(stderr, "winmac_metal: FG settle unavailable: %s\n", err.localizedDescription.UTF8String ?: "shape");
+             fg_settle_pso = nil;
+         }

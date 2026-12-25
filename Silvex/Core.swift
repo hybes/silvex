@@ -283,7 +283,7 @@ struct Job {
         // Keep the clamped arguments, but order their use with a Metal 4 barrier instead
         // of restarting the encoder for every batch. Only the tested Air and bridge opt in.
         if modern, FrameMethod.own, let version = PackedEngine.installedVersion(at:root) {
-            if version == "1.3-6-air1", Hardware.fanless, Hardware.chip == "Apple M5", Hardware.memory == 24 {
+            if ["1.3-6-air1","1.3-7-air1"].contains(version), Hardware.fanless, Hardware.chip == "Apple M5", Hardware.memory == 24 {
                 let bridge = root.appendingPathComponent("target/metal-air1")
                 let parts = ["x86_64-windows/winmac_metal.dll", "x86_64-unix/winmac_metal.so",
                              "arm64-unix/winmac_metal.dylib", "gpu-family", "x86_64-unix/winmac-msc-worker"]

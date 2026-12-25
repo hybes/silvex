@@ -1087,12 +1087,12 @@ Ask about open apps
 Demander pour les apps ouvertes
 खुले ऐप्स के बारे में पूछें
 
-Before you play, offers to quit apps that use a lot of memory
-开始游戏前，提示退出占用大量内存的应用
-Перед игрой предлагает закрыть программы, занимающие много памяти
-قبل اللعب، يعرض إغلاق التطبيقات التي تستهلك ذاكرة كبيرة
-Avant de jouer, propose de quitter les apps qui utilisent beaucoup de mémoire
-खेलने से पहले ज़्यादा मेमोरी लेने वाले ऐप्स बंद करने को पूछता है
+Silvex quits selected apps and reopens them when you finish playing.
+游戏结束后，Silvex 会重新打开所选的应用。
+После игры Silvex снова откроет закрытые приложения.
+يعيد Silvex فتح التطبيقات التي أغلقتها بعد انتهاء اللعبة.
+Silvex rouvrira les apps fermées à la fin du jeu.
+गेम खत्म होने पर Silvex बंद किए गए ऐप्स फिर से खोलेगा।
 
 Picture on the Play page
 主页图片
@@ -2571,19 +2571,40 @@ Close other apps first?
 Fermer d’abord les autres apps ?
 पहले दूसरे ऐप्स बंद करें?
 
-This app is using {1} of memory. The game needs about 11 GB, and this Mac has {2} GB. With fewer apps open, it runs smoother and the sound breaks up less.
-这个应用占用了 {1} 内存。游戏大约需要 11 GB，而这台 Mac 有 {2} GB。打开的应用越少，游戏越流畅，声音也更少断续。
-Эта программа занимает {1} памяти. Игре нужно около 11 ГБ, а в этом Mac {2} ГБ. Чем меньше открыто программ, тем плавнее игра и ровнее звук.
-يستهلك هذا التطبيق {1} من الذاكرة. تحتاج اللعبة إلى نحو 11 GB، وفي هذا الـ Mac {2} GB. كلما قلّت التطبيقات المفتوحة زادت السلاسة وقلّ تقطّع الصوت.
-Cette app utilise {1} de mémoire. Le jeu a besoin d’environ 11 Go, et ce Mac en a {2}. Avec moins d’apps ouvertes, il est plus fluide et le son se coupe moins.
-यह ऐप {1} मेमोरी ले रहा है। गेम को लगभग 11 GB चाहिए, और इस Mac में {2} GB है। कम ऐप्स खुले हों तो गेम ज़्यादा स्मूद चलता है और आवाज़ कम टूटती है।
+Desktop apps
+桌面应用
+Обычные приложения
+تطبيقات سطح المكتب
+Apps de bureau
+डेस्कटॉप ऐप्स
 
-These apps are using {1} of memory. The game needs about 11 GB, and this Mac has {2} GB. With fewer apps open, it runs smoother and the sound breaks up less.
-这些应用占用了 {1} 内存。游戏大约需要 11 GB，而这台 Mac 有 {2} GB。打开的应用越少，游戏越流畅，声音也更少断续。
-Эти программы занимают {1} памяти. Игре нужно около 11 ГБ, а в этом Mac {2} ГБ. Чем меньше открыто программ, тем плавнее игра и ровнее звук.
-تستهلك هذه التطبيقات {1} من الذاكرة. تحتاج اللعبة إلى نحو 11 GB، وفي هذا الـ Mac {2} GB. كلما قلّت التطبيقات المفتوحة زادت السلاسة وقلّ تقطّع الصوت.
-Ces apps utilisent {1} de mémoire. Le jeu a besoin d’environ 11 Go, et ce Mac en a {2}. Avec moins d’apps ouvertes, il est plus fluide et le son se coupe moins.
-ये ऐप्स {1} मेमोरी ले रहे हैं। गेम को लगभग 11 GB चाहिए, और इस Mac में {2} GB है। कम ऐप्स खुले हों तो गेम ज़्यादा स्मूद चलता है और आवाज़ कम टूटती है।
+Menu bar and background apps
+菜单栏和后台应用
+Строка меню и фоновые приложения
+تطبيقات شريط القائمة والخلفية
+Barre des menus et apps en arrière-plan
+मेनू बार और बैकग्राउंड ऐप्स
+
+Deselect All
+取消全选
+Снять выделение
+إلغاء تحديد الكل
+Tout désélectionner
+सभी का चयन हटाएँ
+
+{1} selected
+已选择 {1}
+Выбрано: {1}
+تم تحديد {1}
+Sélection : {1}
+{1} चुना गया
+
+Could not reopen {a}.
+无法重新打开 {a}。
+Не удалось снова открыть {a}.
+تعذرت إعادة فتح {a}.
+Impossible de rouvrir {a}.
+{a} को फिर से नहीं खोल सके।
 
 Each app can still ask you to save your work.
 每个应用仍会提示你保存工作。
@@ -2627,12 +2648,12 @@ Closing {a}…
 Fermeture de {a}…
 {a} बंद हो रहा है…
 
-Quit {a} and Play
-退出 {a} 并开始
-Играть без {a}
-أغلق {a} والعب
-Jouer sans {a}
-{a} बंद करके खेलें
+Quit 1 App and Play
+退出 1 个应用并开始
+Закрыть 1 и играть
+أغلق تطبيقًا والعب
+Quitter 1 app et jouer
+1 ऐप बंद करके खेलें
 
 Quit {1} Apps and Play
 退出 {1} 个应用并开始

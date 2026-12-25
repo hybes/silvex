@@ -111,7 +111,7 @@ enum Session {
     @Published var testLength = TestLength.quick
     var testedGraphics: Graphics?
     @Published var recovery = false
-    // Large apps that are open while the player clicks Play. The panel is on screen while there are any.
+    private let playApps = PlayApps()
     @Published var openApps = [OpenApp]()
     @Published var appsToQuit = Set<pid_t>()
     @Published var quitting = false
@@ -570,6 +570,14 @@ enum Session {
         }
     }
     enum AppsAnswer { case cancel, play, quit }
+    func restoreApps() {
+        guard !isPreview else { return }
+        playApps.restore { [weak self] name in
+            guard let self else { return }
+            let message = tr("Could not reopen \(name).")
+            self.problem = self.problem.map { $0 + "\n" + message } ?? message
+        }
+    }
     /// True when the player has to answer first.
     private func askAboutApps(_ approved: GameFile?) -> Bool {
         guard library.options.appWarning != false else { return false }
@@ -577,7 +585,7 @@ enum Session {
         guard !apps.isEmpty else { return false }
         heldApproval = approved
         quitNote = ""
-        appsToQuit = Set(apps.filter(\.browser).map(\.id))
+        appsToQuit = playApps.selection(apps)
         openApps = apps
         return true
     }
@@ -585,19 +593,27 @@ enum Session {
         guard !quitting, !openApps.isEmpty else { return }
         let approved = heldApproval
         func done(play: Bool) {
+            if !isPreview { playApps.finishQuitting() }
             quitting = false
             openApps = []
             appsToQuit = []
             heldApproval = nil
-            // The panel has to be gone before launch can ask anything else.
-            if play, !isPreview { DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { self.launch(approved:approved,asked:true) } }
+            if play, !isPreview {
+                // Keep a second click from starting another session as the sheet goes away.
+                busy = "Starting…"
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.4) {
+                    self.busy = ""
+                    self.launch(approved:approved,asked:true)
+                }
+            } else { restoreApps() }
         }
         guard answer == .quit else { done(play:answer == .play); return }
         let chosen = openApps.filter { appsToQuit.contains($0.id) }
         guard !isPreview, !chosen.isEmpty else { done(play:true); return }
         quitting = true
         quitNote = "Closing \(chosen.map(\.name).joined(separator:", "))…"
-        OpenApps.quit(chosen)
+        playApps.remember(chosen,among:openApps)
+        playApps.quit(chosen)
         func wait(_ turns: Int) {
             let left = OpenApps.stillOpen(chosen)
             if left.isEmpty { done(play:true); return }
@@ -613,14 +629,16 @@ enum Session {
         wait(20)
     }
     func launch(check: Bool = false, approved: GameFile? = nil, asked: Bool = false) {
-        guard !locked else { return }
+        guard !locked, openApps.isEmpty else { return }
+        // Restore on every early exit, including a game removed while its sheet was open.
+        var startedSession = false
+        defer { if asked && !startedSession { restoreApps() } }
         if !check && game == nil { add(); return }
         if needsEngine || needsMetalUpdate || timingRequired {
             let stepsLeft = needsEngine ? absent?.isEmpty != true : requirement != nil
             if check || stepsLeft { page = .setup } else { install(play:true) }
             return
         }
-        if !check, !asked, askAboutApps(approved) { return }
         do {
             let job = try Job.make(library,check:check)
             if !check, let game, !game.linked {
@@ -650,7 +668,9 @@ enum Session {
                     return
                 }
                 recovery = false
+                if !asked, askAboutApps(approved) { return }
                 if backupGame == nil { library.beginProfile(); beginTracking() }
+                startedSession = true
             }
             busy = check ? "Checking setup…" : "WinMac running"
             if backupGame != nil { busy = "Backing up saves…" }
@@ -697,6 +717,7 @@ enum Session {
                         self.status = "Check your setup"
                         self.problem = error.localizedDescription
                     }
+                    if !check { self.restoreApps() }
                 }
             }
         } catch { problem = error.localizedDescription }

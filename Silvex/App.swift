@@ -150,7 +150,7 @@ import Combine
                 store.page = .setup
             }
             if args[2] == "apps" {
-                store.openApps = [OpenApp(id:1,name:"Browser",bytes:3_400_000_000,browser:true),OpenApp(id:2,name:"Chat",bytes:880_000_000,browser:false),OpenApp(id:3,name:"Music",bytes:410_000_000,browser:false)]
+                store.openApps = [OpenApp(id:1,name:"Browser",bytes:3_400_000_000,browser:true),OpenApp(id:2,name:"Chat",bytes:880_000_000,browser:false),OpenApp(id:3,name:"Capture",bytes:410_000_000,browser:false,background:true)]
                 store.appsToQuit = [1]
             }
             if args[2] == "welcome" { store.library = Library() }
@@ -194,6 +194,7 @@ import Combine
         }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps:true)
+        store.restoreApps()
     }
     private func buildMenu() {
         let menu = NSMenu()
@@ -226,11 +227,12 @@ import Combine
     func applicationDidBecomeActive(_ notification:Notification) { store?.checkSteps() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { store?.locked == false }
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
-        if store?.locked == true {
+        if store?.locked == true || store?.quitting == true {
             window.makeKeyAndOrderFront(nil)
             store.problem = "Finish the current session before quitting Silvex. You can minimize the window."
             return .terminateCancel
         }
+        store?.restoreApps()
         return .terminateNow
     }
     // Renders only example data, never a user's library or monitor readings.

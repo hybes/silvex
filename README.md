@@ -2,7 +2,7 @@
 
 <h1 align="center">Silvex</h1>
 
-**M5 MacBook Air fork.** The download below is the original release. [Build this branch](#build-silvex) for the tuned launcher. On a 24 GB M5 Air running WinMac 1.3, Automatic uses Smooth 1080 and Fast 2× frame generation. Manual choices take priority.
+**M5 MacBook Air fork.** This branch builds [WinMac 0.1.16](https://github.com/sahib453/WinMac/releases/tag/v0.1.16). The download below is the original release. [Build this branch](#build-silvex) for the tuned launcher. On a 24 GB M5 Air running WinMac 1.3, Automatic uses Smooth 1080 and Fast 2× frame generation. Manual choices take priority.
 
 <p align="center">A native game launcher for Apple Silicon Macs, by <a href="https://github.com/zidhuship">Sidharth S</a></p>
 
@@ -26,7 +26,7 @@ Silvex sets up the [WinMac](https://github.com/sahib453/WinMac) compatibility la
 - **The engine is included.** The 51 MB download holds a ready-built WinMac. It installs in about a minute, with a progress bar.
 - **Automatic graphics.** Silvex picks the settings for your chip, memory and cooling. Change anything you like, and undo any change with one click.
 - **A clear counter in the game.** `Silvex FG - 40` is the frames you really see each second, with CPU and GPU below it. It says `Silvex FPS` when no frames are being made.
-- **Room for the game.** If other large apps are open when you click Play, Silvex shows how much memory they use and offers to quit them first.
+- **Room for the game.** Choose which apps to quit before playing. **Select All** applies to desktop apps. You can select menu bar and background apps individually. Silvex remembers your selection, asks before each session and reopens the apps afterwards. Each app controls whether its windows and documents return. You can turn this off in **Graphics → Ask about open apps**.
 - **Better water.** Standard, High and Ultra detail, and the game can now read its own river and pool currents.
 - **Five presets and a benchmark** that counts rendered frames separately from generated ones.
 - **Controller, keyboard and mouse**, with remapping and driving keys.
@@ -196,16 +196,17 @@ You need an Apple Silicon Mac with Apple's Command Line Tools (`xcode-select --i
 git clone --branch performance/m5-air https://github.com/hybes/silvex.git
 ```
 
-Mount the original [Silvex 1.2.3 disk image](https://github.com/zidhuship/silvex/releases/tag/v1.2.3). The Air build checks its WinMac 1.3-6 archive and adds a second Metal bridge. Only a 24 GB M5 MacBook Air selects it. Other Macs keep the original bridge. You still need Apple's Game Porting Toolkit for setup.
+Mount the original [Silvex 1.2.3 disk image](https://github.com/zidhuship/silvex/releases/tag/v1.2.3). The build checks the WinMac 1.3-6 archive, imports the pinned 0.1.16 changes and compiles the Windows runtime, native shader compiler and Metal bridges. Only a 24 GB M5 MacBook Air selects the Air bridge. Install Rust via rustup, the Windows GNU LLVM target, Homebrew LLVM and MinGW-w64. You still need Apple's Game Porting Toolkit for setup.
 
 ```bash
 cd silvex
 stock="/Volumes/Silvex/Silvex.app/Contents/Resources"
+rustup target add x86_64-pc-windows-gnullvm
 python3 Silvex/Engine/Air/build.py "$stock/Engine.tar.xz" Silvex/build/air-engine
 ENGINE_DIR="$PWD/Silvex/build/air-engine" ./Silvex/build.sh --dmg
 ```
 
-Use a new output directory for each engine build. Add `--test` to the Python command to run the heap, Metal and shader checks on the Air. The tests also need Rosetta and `x86_64-w64-mingw32-gcc`. The build prints the path to the app and its disk image. Set `ENGINE_DIR="$stock"` to keep the original engine. Omit `ENGINE_DIR` for a launcher that builds the older WinMac engine locally.
+Use a new output directory for each engine build. Add `--test` to the Python command to run the heap, Metal and shader checks on the Air. The tests also need Rosetta. Pass `--winmac /path/to/WinMac` to use a checkout that contains the release commit. The build prints the path to the app and its disk image. Set `ENGINE_DIR="$stock"` to keep the original engine. Omit `ENGINE_DIR` for a launcher that builds the older WinMac engine locally.
 
 ## Verify or remove the patches
 
